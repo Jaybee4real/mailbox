@@ -11,16 +11,18 @@ import { createClient, type Client, type InValue } from '@libsql/client'
 
 export type SqlTag = (strings: TemplateStringsArray, ...values: unknown[]) => Promise<Record<string, unknown>[]>
 
-let cached: Client | null = null
+const clients = new Map<string, Client>()
 
 function client(): Client {
-  if (cached) return cached
   const url = process.env.DATABASE_URL ?? process.env.TURSO_DATABASE_URL
-  const authToken = process.env.DATABASE_AUTH_TOKEN ?? process.env.TURSO_AUTH_TOKEN
   if (!url) throw new Error('DATABASE_URL must be configured')
+  const existing = clients.get(url)
+  if (existing) return existing
+  const authToken = process.env.DATABASE_AUTH_TOKEN ?? process.env.TURSO_AUTH_TOKEN
   // Embedded replicas and file: URLs need no token; a remote libsql:// URL does.
-  cached = createClient({ url, ...(authToken ? { authToken } : {}) })
-  return cached
+  const created = createClient({ url, ...(authToken ? { authToken } : {}) })
+  clients.set(url, created)
+  return created
 }
 
 /** SQLite has no boolean or object types — normalise before binding. */

@@ -10,6 +10,7 @@ import { describeRequest, visitorContext } from '@/lib/client-context'
 import { deepLink } from '@/lib/deep-links'
 import { NATIVE_CLIENT, nativeClient } from '@/lib/turnstile'
 import type { RequesterContext, RequestPurpose } from '@/lib/vela'
+import { mailFrom } from '@/lib/scope'
 
 export function requestContext(req: Request) {
   const { ip, userAgent, country, region, city, timezone } = visitorContext(req)
@@ -91,7 +92,7 @@ export async function signInBody(req: Request): Promise<SignInBody> {
 export async function sendEmailCode(req: Request, challengeId: string, to: string, purpose: 'signin' | 'enroll', account: string): Promise<SendResult> {
   const code = newEmailCode()
   const spaced = `${code.slice(0, 3)} ${code.slice(3)}`
-  const from = (process.env.MAIL_FROM ?? BRAND.supportEmail).replace(/^.*<|>$/g, '').trim()
+  const from = mailFrom()
   const doing = purpose === 'signin' ? 'finish signing in to' : 'turn on email codes for'
   const request = requestNotice(req, { account })
   const origin = publicOrigin(req)
@@ -168,7 +169,7 @@ export async function notifyAccountChange(req: Request, email: string, change: A
         .map(address => address.trim().toLowerCase()),
     )]
     const { subject, title, happened, after } = describeChange(change)
-    const from = (process.env.MAIL_FROM ?? BRAND.supportEmail).replace(/^.*<|>$/g, '').trim()
+    const from = mailFrom()
     const request = requestNotice(req, {
       account: account.email,
       wasntYou: "If this wasn't you, reset your password now and tell your mailbox admin:",

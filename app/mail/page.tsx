@@ -85,6 +85,7 @@ const ATTACH_LIMIT_BYTES = 20 * 1024 * 1024
 const STALL_AFTER_MS = 45_000
 
 import { CLIENT_BRAND, LS, clientSignatureMarkStyle } from '@/lib/brand.client'
+import { perTenant, tenantView } from '@/lib/tenant'
 import { accentScale, hexToHsl } from '@/lib/accent-ramp'
 
 const LS_EMAIL_KEY = LS('email')
@@ -544,13 +545,17 @@ const SETTINGS_TABS: Array<{ key: SettingsTab; label: string; hint: string; admi
 ]
 
 // Addresses that count as "us" when working out who a reply should go back to.
-const MAIL_ADDRESSES: string[] = CLIENT_BRAND.addresses
+const MAIL_ADDRESSES: string[] = tenantView(() => CLIENT_BRAND.addresses, [])
 
 /** Everyone here signs in at the same domain, so only the part before it is worth typing. */
-const LOGIN_DOMAINS: string[] = CLIENT_BRAND.addressDomains.length
-  ? CLIENT_BRAND.addressDomains
-  : [(MAIL_ADDRESSES[0] ?? `@${CLIENT_BRAND.domain}`).split('@')[1] ?? CLIENT_BRAND.domain]
-const DEFAULT_MAIL_DOMAIN = LOGIN_DOMAINS[0]
+const LOGIN_DOMAINS: string[] = tenantView(
+  perTenant(() =>
+    CLIENT_BRAND.addressDomains.length
+      ? CLIENT_BRAND.addressDomains
+      : [(CLIENT_BRAND.addresses[0] ?? `@${CLIENT_BRAND.domain}`).split('@')[1] ?? CLIENT_BRAND.domain],
+  ),
+  [],
+)
 
 const LABELS: Array<{ id: string; name: string; color: string }> = [
   { id: 'important', name: 'Important', color: '#F5A623' },
@@ -576,7 +581,6 @@ const LONGEST_DELAY_MS = Math.max(...DELAY_OPTIONS.map(option => Number(option.k
 
 
 /** The copy with the brand colour in its pixels; the site's own mark is alpha-only. */
-const PRINT_MARK_URL = CLIENT_BRAND.markUrl
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
@@ -1160,7 +1164,6 @@ function pastedMarkdown(event: React.ClipboardEvent): string | null {
  * is what that setting is for; the mark in our own signature is not a tracking pixel,
  * and blocking it put a broken image on the end of every message we send.
  */
-const OWN_IMAGE_HOSTS = `${CLIENT_BRAND.websiteUrl} ${CLIENT_BRAND.publicUrl}`
 
 /** Mail one of our own addresses sent, so a signature logo in it was ours to restore. */
 function sentByUs(address: string): boolean {
@@ -1194,7 +1197,7 @@ function frameHtml(html: string, allowRemote: boolean, spacing = DEFAULT_LINE_SP
   const dark = theme === 'dark'
   const csp = allowRemote
     ? `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src * data:; style-src 'unsafe-inline' *; font-src * data:; media-src * data:">`
-    : `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${window.location.origin} ${OWN_IMAGE_HOSTS} data:; style-src 'unsafe-inline'; font-src data:">`
+    : `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${window.location.origin} ${CLIENT_BRAND.websiteUrl} ${CLIENT_BRAND.publicUrl} data:; style-src 'unsafe-inline'; font-src data:">`
   // Links open in a new tab, which a sandboxed frame may only do with allow-popups. Without
   // it every link in every message was dead: the click was swallowed with no error and no
   // navigation, which reads as a broken button rather than a blocked one. Scripts are still
@@ -1658,7 +1661,7 @@ export default function DevMailPage() {
   const resetAgainIn = useCountdown(resetAgainAt)
   const [humanRound, setHumanRound] = useState(0)
   const [showPassword, setShowPassword] = useState(false)
-  const [loginDomain, setLoginDomain] = useState(DEFAULT_MAIL_DOMAIN)
+  const [loginDomain, setLoginDomain] = useState(() => LOGIN_DOMAINS[0])
   const [loginRaw, setLoginRaw] = useState('')
   const [domainOpen, setDomainOpen] = useState(false)
   const [addrCopied, setAddrCopied] = useState(false)
@@ -6035,7 +6038,7 @@ export default function DevMailPage() {
           <div><strong>Date:</strong> ${new Date(when).toLocaleString()}</div>
         </td>
         <td style="vertical-align:top;text-align:right;width:110px;">
-          <img src="${PRINT_MARK_URL}" alt="${escapeHtml(CLIENT_BRAND.name)}" width="64" height="46"
+          <img src="${CLIENT_BRAND.markUrl}" alt="${escapeHtml(CLIENT_BRAND.name)}" width="64" height="46"
                style="display:inline-block;width:64px;height:auto;border:0;vertical-align:top;" />
           <div style="font-size:11px;color:#6B6480;padding-top:4px;">${CLIENT_BRAND.website}</div>
         </td>

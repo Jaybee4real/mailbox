@@ -1,11 +1,11 @@
 import { BRAND, ADDRESS_DOMAINS } from '@/lib/brand'
 import { sendPush } from '@/lib/push'
 import { stripOwnPixel } from '@/lib/email-html'
-import { FORWARDING_ENABLED, FORWARD_RECIPIENTS, MAIL_DOMAIN } from '@/lib/dev-auth'
+import { forwardingEnabled, forwardRecipients } from '@/lib/dev-auth'
 import { ADDRESS_ALIASES, appendInbound, classifyAddressed, isDmarcAggregateReport, judgeMessage, noteSender, senderStanding, senderDomainOf, getAccountByAddress, inboundExists, inboxFiltersFor, getInboundSource, recordContact, recordSentMessage, recordSentMeta, repairInbound } from '@/lib/mailbox'
 import { matchesInboxFilters } from '@/lib/inbox-filters'
 import { archiveAddress, sendMail } from '@/lib/mail-provider'
-import { MAIL_FROM, SHARED_INBOX } from '@/lib/scope'
+import { mailFrom, sharedInbox } from '@/lib/scope'
 import { velaApiBase, velaApiKey } from '@/lib/vela-config'
 import { storeThumbnail, wantsThumbnail } from '@/lib/thumbnail'
 
@@ -29,7 +29,7 @@ export async function attributeOwners(recipients: string[]): Promise<string[]> {
       if (owner && !owners.includes(owner)) owners.push(owner)
     }
   }
-  return owners.length ? owners : [SHARED_INBOX]
+  return owners.length ? owners : [sharedInbox()]
 }
 
 export async function attributeOwner(recipients: string[]): Promise<string> {
@@ -43,7 +43,7 @@ export async function attributeOwner(recipients: string[]): Promise<string> {
  * — and a signature check proves only that the provider sent it, not that it is ours.
  */
 export function addressedToUs(recipients: string[]): boolean {
-  const hosted = new Set([...ADDRESS_DOMAINS, MAIL_DOMAIN].map(domain => domain.trim().toLowerCase()).filter(Boolean))
+  const hosted = new Set([...ADDRESS_DOMAINS, BRAND.domain].map(domain => domain.trim().toLowerCase()).filter(Boolean))
   return recipients.some(raw => {
     const match = raw?.match(/<([^>]+)>/)
     const address = (match ? match[1] : raw ?? '').trim().toLowerCase()
@@ -241,9 +241,9 @@ export async function forwardToAccounts(
   ownerAddress: string | null,
   files?: SendAttachment[],
 ): Promise<void> {
-  if (!FORWARDING_ENABLED || isDmarcAggregateReport(inbound.subject)) return
+  if (!forwardingEnabled() || isDmarcAggregateReport(inbound.subject)) return
   const owningAccount = ownerAddress ? await getAccountByAddress(ownerAddress) : null
-  const recipient = owningAccount?.email ?? FORWARD_RECIPIENTS[0] // fallback: the admin
+  const recipient = owningAccount?.email ?? forwardRecipients()[0] // fallback: the admin
   if (!recipient) return
   // Forwarding exists to put a copy somewhere the recipient already reads. Once a domain's
   // MX points here, an address on it is somewhere we read — so forwarding to one would
@@ -251,8 +251,8 @@ export async function forwardToAccounts(
   // deployment receives counts, not just the primary one: an account on a secondary domain
   // forwards to itself once a minute until something outside gives up.
   const recipientDomain = recipient.trim().toLowerCase().split('@')[1] ?? ''
-  if (recipientDomain === MAIL_DOMAIN || ADDRESS_DOMAINS.includes(recipientDomain)) return
-  const from = MAIL_FROM
+  if (recipientDomain === BRAND.domain || ADDRESS_DOMAINS.includes(recipientDomain)) return
+  const from = mailFrom()
   // Attachment bytes only come from Resend's receiving API; under another provider the
   // forward still goes out, just without re-attaching the files.
   const resendKey = velaApiKey()
@@ -519,7 +519,7 @@ export async function listReceived(apiKey: string, since: Date): Promise<Receive
 export async function findMissingReceived(apiKey: string, since: Date): Promise<ReceivedSummary[]> {
   const received = await listReceived(apiKey, since)
   const ours = received.filter(item =>
-    item.to.some(address => address.trim().toLowerCase().endsWith(`@${MAIL_DOMAIN}`)),
+    item.to.some(address => address.trim().toLowerCase().endsWith(`@${BRAND.domain}`)),
   )
   const present = await inboundExists(ours.map(item => item.id))
   return ours.filter(item => !present.has(item.id))

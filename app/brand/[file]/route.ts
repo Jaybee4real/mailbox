@@ -5,7 +5,6 @@ import { PLACEHOLDER_MARK } from './placeholder'
 
 export const runtime = 'nodejs'
 
-const DIR = process.env.BRAND_ASSET_DIR ?? '/data/brand'
 
 const PLACEHOLDER_FILES = new Set(['mark.png', 'mark-email.png', 'logo.png'])
 
@@ -38,7 +37,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ fil
   const type = TYPES[extname(file).toLowerCase()]
   if (!type) return new NextResponse('Not found', { status: 404 })
   try {
-    const bytes = await readFile(join(DIR, file))
+    const bytes = await readFile(join(process.env.BRAND_ASSET_DIR ?? '/data/brand', file))
     return new NextResponse(new Uint8Array(bytes), {
       headers: { 'content-type': type, 'cache-control': 'public, max-age=86400' },
     })

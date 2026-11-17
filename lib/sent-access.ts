@@ -1,8 +1,8 @@
 import { BRAND } from '@/lib/brand'
 import { getInboundSource, listAccounts, readSentMeta, readSentSenders } from '@/lib/mailbox'
-import { readsAllInboxes, SHARED_INBOX, type Viewer } from '@/lib/scope'
+import { readsAllInboxes, sharedInbox, type Viewer } from '@/lib/scope'
 
-const SHARED_ADDRESS = BRAND.supportEmail.replace(/^.*<|>$/g, '').trim().toLowerCase()
+const sharedAddress = () => BRAND.supportEmail.replace(/^.*<|>$/g, '').trim().toLowerCase()
 
 /**
  * The mailbox each sent message belongs to: the one it is assigned to, else the one whose
@@ -28,7 +28,7 @@ export async function sentOwners(ids: string[]): Promise<Record<string, string>>
   for (const id of unassigned) {
     const raw = senders[id] ?? ''
     const from = (raw.match(/<([^>]+)>/)?.[1] ?? raw).trim().toLowerCase()
-    owners[id] = known.has(from) ? from : SHARED_ADDRESS
+    owners[id] = known.has(from) ? from : sharedAddress()
   }
   return owners
 }
@@ -52,5 +52,5 @@ export async function mayReadInbound(viewer: Viewer, id: string): Promise<boolea
   const scope = viewer.address?.trim().toLowerCase()
   if (!scope) return false
   const source = await getInboundSource(id).catch(() => null)
-  return source !== null && (source.owner ?? SHARED_INBOX).toLowerCase() === scope
+  return source !== null && (source.owner ?? sharedInbox()).toLowerCase() === scope
 }

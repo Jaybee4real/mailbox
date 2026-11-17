@@ -6,8 +6,8 @@ import { gunzipSync, gzipSync } from 'node:zlib'
 const DEFAULT_BUDGET_MB = 1024
 const PRUNE_TO = 0.85
 
-let usageBytes: number | null = null
-let pruning: Promise<void> | null = null
+const usageByRoot = new Map<string, number>()
+const pruningRoots = new Set<string>()
 
 function cacheRoot(): string | null {
   if (process.env.BODY_CACHE_DIR) return process.env.BODY_CACHE_DIR
@@ -42,8 +42,11 @@ async function cachedFiles(root: string): Promise<Array<{ path: string; size: nu
 }
 
 async function usage(root: string): Promise<number> {
-  if (usageBytes === null) usageBytes = (await cachedFiles(root)).reduce((total, file) => total + file.size, 0)
-  return usageBytes
+  const known = usageByRoot.get(root)
+  if (known !== undefined) return known
+  const measured = (await cachedFiles(root)).reduce((total, file) => total + file.size, 0)
+  usageByRoot.set(root, measured)
+  return measured
 }
 
 /** Least recently read bodies go first, until the cache is back under its budget. */
@@ -56,7 +59,7 @@ async function prune(root: string): Promise<void> {
     await rm(file.path, { force: true })
     total -= file.size
   }
-  usageBytes = total
+  usageByRoot.set(root, total)
 }
 
 export async function cachedBody(key: string): Promise<string | null> {
@@ -97,11 +100,11 @@ export async function storeBody(key: string, html: string): Promise<void> {
     await mkdir(dirname(target), { recursive: true })
     await writeFile(temporary, packed)
     await rename(temporary, target)
-    usageBytes = (await usage(root)) + packed.length
-    if (usageBytes > budgetBytes() && !pruning) {
-      pruning = prune(root).finally(() => {
-        pruning = null
-      })
+    const used = (await usage(root)) + packed.length
+    usageByRoot.set(root, used)
+    if (used > budgetBytes() && !pruningRoots.has(root)) {
+      pruningRoots.add(root)
+      void prune(root).finally(() => pruningRoots.delete(root))
     }
   } catch (err) {
     console.warn('[body-cache] could not store a body', err)

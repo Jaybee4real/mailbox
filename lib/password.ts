@@ -64,7 +64,7 @@ export function passwordProblem(password: string, email: string): string | null 
   if (localPart && lowered.includes(localPart)) return 'Password cannot contain your address'
   if (/^(.)\1+$/.test(password)) return 'Password cannot be a single repeated character'
 
-  const WEAK = ['password', '12345678', 'qwerty', 'letmein', 'changeme', brandSlug]
+  const WEAK = ['password', '12345678', 'qwerty', 'letmein', 'changeme', brandSlug()]
   if (WEAK.some(entry => lowered.includes(entry))) return 'Password is too easy to guess'
 
   return null

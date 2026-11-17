@@ -10,6 +10,7 @@ import { publicOrigin } from '@/lib/public-url'
 import { clientKey, rateLimit } from '@/lib/rate-limit'
 import { notifyAccountChange, requestNotice, sendContext } from '@/lib/signin'
 import { VelaRateLimitError, rateLimitedResponse } from '@/lib/vela'
+import { mailFrom } from '@/lib/scope'
 
 export const runtime = 'nodejs'
 
@@ -69,7 +70,7 @@ export async function POST(req: Request) {
   const token = randomBytes(32).toString('hex')
   await createResetToken(identity.email, token, Date.now() + VERIFY_TTL_MS, 'verify-recovery')
   const verifyUrl = `${publicOrigin(req)}/api/mail/recovery/verify?token=${token}`
-  const from = (process.env.MAIL_FROM ?? BRAND.supportEmail).replace(/^.*<|>$/g, '').trim()
+  const from = mailFrom()
   const request = requestNotice(req, {
     account: identity.email,
     wasntYou: `Ignore this email if you don't know ${identity.email}. If that account is yours and you didn't add this address, someone may be signed in to it: reset your password with Forgot password on the sign-in page, or ask your mailbox admin to lock the account:`,

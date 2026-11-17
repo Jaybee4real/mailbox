@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { NextResponse } from 'next/server'
 import { clientIp } from './client-context'
 import { rateLimitedJson } from './vela'
+import { currentTenant } from './tenant'
 
 type Bucket = { count: number; resetAt: number }
 
@@ -15,7 +16,10 @@ export function clientKey(req: Request, scope: string): string {
   return `${scope}:${address}`
 }
 
-const boundedKey = (key: string) => (key.length > 200 ? createHash('sha256').update(key).digest('hex') : key)
+const boundedKey = (rawKey: string) => {
+  const key = `${currentTenant()?.slug ?? ''}|${rawKey}`
+  return key.length > 200 ? createHash('sha256').update(key).digest('hex') : key
+}
 
 function throttled(resetAt: number, now: number): NextResponse {
   return rateLimitedJson({

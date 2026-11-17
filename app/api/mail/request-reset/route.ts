@@ -11,6 +11,7 @@ import { clientKey, rateLimit } from '@/lib/rate-limit'
 import { requestNotice, sendContext, signInBody, withDeviceCookie } from '@/lib/signin'
 import { VelaRateLimitError, rateLimitedResponse } from '@/lib/vela'
 import { chargeNative, humanCheck } from '@/lib/turnstile'
+import { mailFrom } from '@/lib/scope'
 
 export const runtime = 'nodejs'
 
@@ -74,9 +75,7 @@ export async function POST(req: Request) {
   const token = randomBytes(32).toString('hex')
   await createResetToken(email, token, Date.now() + RESET_TTL_MS)
 
-  const from = (process.env.MAIL_FROM ?? BRAND.supportEmail)
-    .replace(/^.*<|>$/g, '')
-    .trim()
+  const from = mailFrom()
   const resetUrl = `${publicOrigin(req)}/mail/reset?token=${token}`
   const request = requestNotice(req, {
     wasntYou: 'Ignore this email and your password will not change. If more of these arrive, tell your mailbox admin.',

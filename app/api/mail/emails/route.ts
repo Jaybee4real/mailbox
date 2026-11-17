@@ -1,12 +1,12 @@
 import { BRAND } from '@/lib/brand'
 import { NextResponse } from 'next/server'
 import { matchesQuery, parseQuery } from '@/app/mail/search'
-import { adminRefusal, FORWARD_RECIPIENTS, mailAuthGuard, resolveAccount } from '@/lib/dev-auth'
+import { adminRefusal, forwardRecipients, mailAuthGuard, resolveAccount } from '@/lib/dev-auth'
 import { scopeFor } from '@/lib/scope'
 import { changeableSentIds } from '@/lib/sent-access'
 import { readSentFlags, setSentFlags, readPixelOpens, readSentMeta, readSentOrigins, setSentMetaOwner, listAccounts, readSentArchive, type SentFlags } from '@/lib/mailbox'
 
-const SHARED_ADDRESS = BRAND.supportEmail.replace(/^.*<|>$/g, '').trim().toLowerCase()
+const sharedAddress = () => BRAND.supportEmail.replace(/^.*<|>$/g, '').trim().toLowerCase()
 
 function fromAddressOf(email: SentEmail): string {
   return (email.from.match(/<([^>]+)>/)?.[1] ?? email.from).trim().toLowerCase()
@@ -16,13 +16,12 @@ export const runtime = 'nodejs'
 
 type SentEmail = { id: string; from: string; to: string[]; subject: string; createdAt: string; scheduledAt: string | null; lastEvent: string; attachmentCount: number }
 
-const KNOWN_AUTO_SUBJECTS = new Set([`Reset your ${BRAND.name} Mail password`])
 
 /** Heuristic for pre-existing automated sends that predate owner/auto tagging. */
 function looksAutomated(email: SentEmail): boolean {
-  if (KNOWN_AUTO_SUBJECTS.has(email.subject)) return true
+  if (email.subject === `Reset your ${BRAND.name} Mail password`) return true
   const internal = new Set(
-    FORWARD_RECIPIENTS
+    forwardRecipients()
       .map(addr => addr.trim().toLowerCase())
       .filter(Boolean),
   )
@@ -47,7 +46,7 @@ export async function GET(req: Request) {
   const ownerScope = scopeFor(account, new URL(req.url).searchParams.get('mailbox'))
   const archive = await readSentArchive({
     ownerAddress: ownerScope,
-    sharedAddress: SHARED_ADDRESS,
+    sharedAddress: sharedAddress(),
     query,
     limit: query ? SEARCH_LIMIT : 500,
     // Automated sends are shown rather than hidden, tagged so the list can say so.
@@ -86,7 +85,7 @@ export async function GET(req: Request) {
     const assigned = metaMap[email.id]?.owner
     if (assigned) return assigned
     const from = fromAddressOf(email)
-    return accountAddresses.has(from) ? from : SHARED_ADDRESS
+    return accountAddresses.has(from) ? from : sharedAddress()
   }
 
   const isAutomated = (email: SentEmail): boolean => {

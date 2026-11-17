@@ -22,12 +22,12 @@ import {
   setRecoveryEmail,
   type MailRole,
 } from '@/lib/mailbox'
+import { mailFrom } from '@/lib/scope'
 
 export const runtime = 'nodejs'
 
 const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000
 // Personal addresses live on the already-verified (sending + receiving) Resend domain.
-const ADDRESS_DOMAIN = BRAND.domain
 
 /**
  * Every suffix an accessor mailbox may use. Only list domains whose MX actually points at
@@ -37,7 +37,7 @@ const ADDRESS_DOMAIN = BRAND.domain
 const ADDRESS_DOMAINS: string[] = BRAND_ADDRESS_DOMAINS
 
 function resolveDomain(requested?: string): string | null {
-  if (!requested) return ADDRESS_DOMAIN
+  if (!requested) return BRAND.domain
   const wanted = requested.trim().toLowerCase().replace(/^@/, '')
   return ADDRESS_DOMAINS.includes(wanted) ? wanted : null
 }
@@ -58,7 +58,7 @@ function slugifyHandle(raw: string): string {
     .slice(0, 40)
 }
 
-async function uniqueAddress(handle: string, domain: string = ADDRESS_DOMAIN): Promise<string> {
+async function uniqueAddress(handle: string, domain: string = BRAND.domain): Promise<string> {
   const base = slugifyHandle(handle) || 'user'
   for (let attempt = 0; attempt < 50; attempt += 1) {
     const candidate = `${attempt === 0 ? base : `${base}${attempt + 1}`}@${domain}`
@@ -83,7 +83,7 @@ export async function GET(req: Request) {
       lastUsedAt: String(device.last_used_at ?? ''),
     })),
   }))
-  return NextResponse.json({ ok: true, accessors, domain: ADDRESS_DOMAIN, domains: ADDRESS_DOMAINS })
+  return NextResponse.json({ ok: true, accessors, domain: BRAND.domain, domains: ADDRESS_DOMAINS })
 }
 
 export async function POST(req: Request) {
@@ -136,7 +136,7 @@ export async function POST(req: Request) {
   const token = randomBytes(32).toString('hex')
   await createResetToken(email, token, Date.now() + INVITE_TTL_MS)
 
-  const from = (process.env.MAIL_FROM ?? BRAND.supportEmail).replace(/^.*<|>$/g, '').trim()
+  const from = mailFrom()
   const origin = publicOrigin(req)
   const inviteUrl = `${origin}/mail/reset?token=${token}&invite=1`
   const request = requestNotice(req, {

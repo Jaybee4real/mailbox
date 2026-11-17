@@ -11,22 +11,23 @@ import { readMobileSession } from '@/lib/mobile-session'
  * (local-part@your-domain). Everyone invited afterwards MUST set a password via their
  * invite link — no default-password fallback — so a pending invite can't be logged into.
  */
-export const MAIL_ACCOUNTS = MAIL_SEATS.filter(seat => seat.role === 'admin').map(seat => seat.email)
+const adminSeatEmails = () => MAIL_SEATS.filter(seat => seat.role === 'admin').map(seat => seat.email)
 
 /**
  * Inbound mail is copied to the owning account's login address when that address lives
  * somewhere else. MAIL_FORWARDING=off stops it for the whole deployment; nothing else does.
  */
-export const FORWARDING_ENABLED = (process.env.MAIL_FORWARDING ?? 'on').trim().toLowerCase() !== 'off'
+export const forwardingEnabled = () => (process.env.MAIL_FORWARDING ?? 'on').trim().toLowerCase() !== 'off'
 
 /** Who gets the copy when the mail belongs to no account. */
-export const FORWARD_RECIPIENTS = (process.env.MAIL_FORWARD_TO ?? '')
-  .split(',')
-  .map(entry => entry.trim().toLowerCase())
-  .filter(Boolean)
+export const forwardRecipients = () =>
+  (process.env.MAIL_FORWARD_TO ?? '')
+    .split(',')
+    .map(entry => entry.trim().toLowerCase())
+    .filter(Boolean)
 
 function isLegacyDefaultAccount(email: string): boolean {
-  return MAIL_ACCOUNTS.includes(email.trim().toLowerCase())
+  return adminSeatEmails().includes(email.trim().toLowerCase())
 }
 
 /**
@@ -49,7 +50,6 @@ export async function isMailAccount(email: string): Promise<boolean> {
 }
 
 /** Domain every mailbox address lives on. */
-export const MAIL_DOMAIN = (BRAND.domain).trim().toLowerCase()
 
 export function isLocalOrigin(req: Request): boolean {
   // origin/referer/host are client-supplied; only trust them off a deployed runtime.

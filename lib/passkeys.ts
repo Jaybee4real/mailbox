@@ -10,6 +10,7 @@ import {
 } from '@simplewebauthn/server'
 import { BRAND } from './brand'
 import { tursoQuery } from './turso'
+import { tenantOnce } from './tenant'
 
 const CHALLENGE_TTL_MS = 5 * 60 * 1000
 const MAX_NAME_LENGTH = 60
@@ -40,9 +41,7 @@ export function userHandle(email: string): Uint8Array<ArrayBuffer> {
   return new Uint8Array(bytes)
 }
 
-let schema: Promise<unknown> | undefined
-async function ready() {
-  schema ??= tursoQuery(`CREATE TABLE IF NOT EXISTS mail_passkeys (
+const ready = tenantOnce(() => tursoQuery(`CREATE TABLE IF NOT EXISTS mail_passkeys (
     id TEXT PRIMARY KEY, email TEXT NOT NULL, public_key TEXT NOT NULL, counter INTEGER NOT NULL DEFAULT 0,
     transports TEXT, device_type TEXT, backed_up INTEGER NOT NULL DEFAULT 0, aaguid TEXT,
     name TEXT NOT NULL, created_at TEXT NOT NULL, last_used_at TEXT
@@ -50,10 +49,7 @@ async function ready() {
     .then(() => tursoQuery('CREATE INDEX IF NOT EXISTS mail_passkeys_email ON mail_passkeys (email)'))
     .then(() => tursoQuery(`CREATE TABLE IF NOT EXISTS mail_passkey_challenges (
       id TEXT PRIMARY KEY, email TEXT, purpose TEXT NOT NULL, challenge TEXT NOT NULL, expires_at INTEGER NOT NULL
-    )`))
-    .catch(error => { schema = undefined; throw error })
-  await schema
-}
+    )`)))
 
 type Purpose = 'register' | 'signin'
 

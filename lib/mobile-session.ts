@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { tursoQuery } from './turso'
+import { tenantOnce } from './tenant'
 
 const digest = (token: string) => createHash('sha256').update(token).digest('hex')
 const APP_COLUMNS = ['app_version', 'app_build', 'app_update', 'app_platform', 'os_version'] as const
@@ -25,18 +26,13 @@ export function readAppInfo(req: Request): AppInfo | null {
     os_version: clean(parsed.os),
   }
 }
-let schema: Promise<unknown> | undefined
-async function ready() {
-  schema ??= tursoQuery(`CREATE TABLE IF NOT EXISTS mail_mobile_sessions (
+const ready = tenantOnce(() => tursoQuery(`CREATE TABLE IF NOT EXISTS mail_mobile_sessions (
     id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, email TEXT NOT NULL,
     fingerprint TEXT NOT NULL, device TEXT NOT NULL, expires_at INTEGER NOT NULL,
     created_at TEXT NOT NULL, last_used_at TEXT NOT NULL, push_token TEXT, previews INTEGER DEFAULT 0
   )`)
     .then(() => tursoQuery('ALTER TABLE mail_mobile_sessions ADD COLUMN push_kind TEXT').catch(() => {}))
-    .then(() => Promise.all(APP_COLUMNS.map(column => tursoQuery(`ALTER TABLE mail_mobile_sessions ADD COLUMN ${column} TEXT`).catch(() => {}))))
-    .catch(error => { schema = undefined; throw error })
-  await schema
-}
+    .then(() => Promise.all(APP_COLUMNS.map(column => tursoQuery(`ALTER TABLE mail_mobile_sessions ADD COLUMN ${column} TEXT`).catch(() => {})))))
 export async function issueMobileSession(email: string, fingerprint: string, device = 'Vela Mail') {
   await ready()
   const token = `vm_${randomBytes(32).toString('base64url')}`

@@ -4,7 +4,6 @@ import { BRAND } from './brand'
  * The mark with the brand colour in its pixels. A mail client cannot apply a CSS mask,
  * so this asset must carry its colour in the colour channels rather than the alpha.
  */
-export const MARK_URL = BRAND.markUrl
 export const MARK_WIDTH = 200
 
 /** What a signature needs to know about the tenant; BRAND on the server, CLIENT_BRAND in the browser. */

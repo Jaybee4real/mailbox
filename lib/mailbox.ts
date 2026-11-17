@@ -13,6 +13,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { hashPassword } from './password'
 import { duration, type ParsedQuery } from '@/app/mail/search'
 import { turso, tursoBatch, tursoQuery } from './turso'
+import { tenantKey, tenantOnce } from './tenant'
 import { bodyCacheEnabled, bodyCacheFull, cachedBody, isBodyCached, storeBody } from './body-cache'
 import { referencedIds, sesLocalPart, subjectKey, threadIdFor } from './threads'
 import { advancedFilters, inboxFiltersSql, listShowSql, normalizeInboxFilters, prioritySenders, prioritySql, type InboxFilter, type ListShow } from './inbox-filters'
@@ -123,410 +124,400 @@ function isoOrNull(value: unknown): string | null {
 /**
  * Create the schema on first use. There is no migration runner, but unlike the Postgres
  * original we own the full CREATE, so there are no incremental ALTERs to replay.
- * Memoized per server instance.
+ * Memoized per tenant.
  */
-let schemaReady: Promise<void> | null = null
-export function ensureMailSchema(): Promise<void> {
-  if (!schemaReady) {
-    schemaReady = (async () => {
-      await dbBatch([
-        `CREATE TABLE IF NOT EXISTS mail_inbox (
-          id TEXT PRIMARY KEY,
-          from_addr TEXT,
-          to_addrs TEXT,
-          cc TEXT,
-          bcc TEXT,
-          reply_to TEXT,
-          subject TEXT,
-          html TEXT,
-          body_text TEXT,
-          headers TEXT,
-          received_at TEXT,
-          read INTEGER NOT NULL DEFAULT 0,
-          attachments TEXT,
-          starred INTEGER NOT NULL DEFAULT 0,
-          archived INTEGER NOT NULL DEFAULT 0,
-          trashed INTEGER NOT NULL DEFAULT 0,
-          labels TEXT,
-          owner TEXT
-        )`,
-        `CREATE INDEX IF NOT EXISTS mail_inbox_received_idx ON mail_inbox (received_at DESC)`,
-        `CREATE INDEX IF NOT EXISTS mail_inbox_owner_idx ON mail_inbox (lower(owner))`,
-        // The list always filters by mailbox and folder and sorts by date. Without an
-        // index carrying all three, SQLite reads every matching row into a temp B-tree to
-        // sort it and then discards all but one page.
-        `CREATE INDEX IF NOT EXISTS mail_inbox_list_idx ON mail_inbox (lower(owner), archived, trashed, received_at DESC, id DESC)`,
-        `CREATE INDEX IF NOT EXISTS mail_inbox_owner_recent_idx ON mail_inbox (lower(owner), received_at DESC, id DESC)`,
-        // Trash and Starred cannot use the list index: archived sits ahead of trashed in it
-        // and is unconstrained for those two folders, so SQLite fell back to walking the
-        // mailbox in date order — 45,000 rows read to find the 52 that were in the bin.
-        `CREATE INDEX IF NOT EXISTS mail_inbox_owner_trash_idx ON mail_inbox (lower(owner), trashed, received_at DESC, id DESC)`,
-        `CREATE INDEX IF NOT EXISTS mail_inbox_owner_starred_idx ON mail_inbox (lower(owner), starred, trashed, received_at DESC, id DESC)`,
-        // The folder counts read only these five columns. Without them all in one index
-        // SQLite walks the rows themselves, and a row here can carry 50KB of html — which
-        // turned a five-number summary into a 37-second scan on the larger mailboxes.
-        `CREATE INDEX IF NOT EXISTS mail_inbox_counts_idx ON mail_inbox (lower(owner), archived, trashed, read, starred)`,
-        `CREATE TABLE IF NOT EXISTS mail_threads (
-          owner TEXT NOT NULL,
-          thread_id TEXT NOT NULL,
-          subject_key TEXT NOT NULL,
-          subject TEXT,
-          first_at TEXT NOT NULL,
-          latest_at TEXT NOT NULL,
-          latest_id TEXT,
-          count INTEGER NOT NULL DEFAULT 0,
-          unread_count INTEGER NOT NULL DEFAULT 0,
-          starred_count INTEGER NOT NULL DEFAULT 0,
-          inbox_count INTEGER NOT NULL DEFAULT 0,
-          archived_count INTEGER NOT NULL DEFAULT 0,
-          trashed_count INTEGER NOT NULL DEFAULT 0,
-          attach_count INTEGER NOT NULL DEFAULT 0,
-          senders TEXT,
-          snippet TEXT,
-          labels TEXT,
-          PRIMARY KEY (owner, thread_id)
-        )`,
-        `CREATE INDEX IF NOT EXISTS mail_threads_latest_idx ON mail_threads (owner, latest_at DESC)`,
-        `CREATE INDEX IF NOT EXISTS mail_threads_key_idx ON mail_threads (owner, subject_key, latest_at DESC)`,
-        `CREATE INDEX IF NOT EXISTS mail_threads_list_idx ON mail_threads (owner, latest_at DESC, thread_id DESC)`,
-        `CREATE INDEX IF NOT EXISTS mail_inbox_folder_idx ON mail_inbox (archived, trashed, received_at DESC, id DESC)`,
-        `CREATE INDEX IF NOT EXISTS mail_inbox_starred_idx ON mail_inbox (starred, trashed, received_at DESC, id DESC)`,
-        // Finds rows whose body still sits in the database. Partial, so it shrinks to
-        // nothing as bodies move to the bucket instead of growing with the mailbox.
-        `CREATE INDEX IF NOT EXISTS mail_inbox_html_pending_idx ON mail_inbox (id) WHERE html IS NOT NULL AND html != ''`,
-        // password_hash is nullable: invited accounts exist before a password is set.
-        `CREATE TABLE IF NOT EXISTS mail_accounts (
-          email TEXT PRIMARY KEY,
-          password_hash TEXT,
-          role TEXT NOT NULL DEFAULT 'member',
-          name TEXT,
-          address TEXT,
-          status TEXT NOT NULL DEFAULT 'active',
-          created_at TEXT,
-          invited_by TEXT
-        )`,
-        `CREATE UNIQUE INDEX IF NOT EXISTS mail_accounts_address_key ON mail_accounts (lower(address)) WHERE address IS NOT NULL`,
-        `CREATE TABLE IF NOT EXISTS mail_sent_flags (
-          email_id TEXT PRIMARY KEY,
-          starred INTEGER NOT NULL DEFAULT 0,
-          archived INTEGER NOT NULL DEFAULT 0,
-          trashed INTEGER NOT NULL DEFAULT 0,
-          updated_at TEXT
-        )`,
-        // Full copies of what we've sent. The Sent folder used to read live from the
-        // provider, which meant the history existed nowhere else — this makes it ours.
-        `CREATE TABLE IF NOT EXISTS mail_sent (
-          id TEXT PRIMARY KEY,
-          from_addr TEXT,
-          to_addrs TEXT,
-          cc TEXT,
-          bcc TEXT,
-          reply_to TEXT,
-          subject TEXT,
-          html TEXT,
-          body_text TEXT,
-          created_at TEXT,
-          last_event TEXT,
-          provider TEXT,
-          archived_at TEXT,
-          attachments TEXT
-        )`,
-        `CREATE INDEX IF NOT EXISTS mail_sent_created_idx ON mail_sent (created_at DESC)`,
-        // Covers the Sent list query. Bodies sit before created_at in the row, so without
-        // this SQLite walks every message's overflow pages just to read its date.
-        `CREATE INDEX IF NOT EXISTS mail_sent_list_idx ON mail_sent (created_at DESC, id, from_addr, to_addrs, cc, bcc, reply_to, subject, last_event)`,
-        `CREATE TABLE IF NOT EXISTS mail_sent_meta (
-          email_id TEXT PRIMARY KEY,
-          owner TEXT,
-          is_auto INTEGER NOT NULL DEFAULT 0,
-          created_at TEXT,
-          in_reply_to TEXT
-        )`,
-        `CREATE TABLE IF NOT EXISTS mail_pixels (
-          pixel_id TEXT PRIMARY KEY,
-          email_id TEXT,
-          recipient TEXT,
-          subject TEXT,
-          open_count INTEGER NOT NULL DEFAULT 0,
-          opened_at TEXT,
-          created_at TEXT
-        )`,
-        `CREATE INDEX IF NOT EXISTS mail_pixels_email_idx ON mail_pixels (email_id)`,
-        `CREATE TABLE IF NOT EXISTS mail_contacts (
-          email TEXT PRIMARY KEY,
-          name TEXT,
-          seen_count INTEGER NOT NULL DEFAULT 1,
-          last_seen TEXT
-        )`,
-        `CREATE TABLE IF NOT EXISTS mail_push_subscriptions (
-          endpoint TEXT PRIMARY KEY,
-          owner TEXT NOT NULL,
-          subscription TEXT NOT NULL,
-          created_at TEXT
-        )`,
-        `CREATE INDEX IF NOT EXISTS mail_push_owner_idx ON mail_push_subscriptions (owner)`,
-        `CREATE TABLE IF NOT EXISTS mail_settings (
-          owner TEXT PRIMARY KEY,
-          data TEXT
-        )`,
-        `CREATE TABLE IF NOT EXISTS mail_blocked (
-          address TEXT PRIMARY KEY,
-          reason TEXT NOT NULL,
-          detail TEXT,
-          created_at TEXT NOT NULL
-        )`,
-        `CREATE TABLE IF NOT EXISTS mail_events (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          email_id TEXT,
-          type TEXT,
-          at TEXT,
-          meta TEXT
-        )`,
-        `CREATE INDEX IF NOT EXISTS mail_events_at_idx ON mail_events (at DESC)`,
-        // Large attachments live in object storage; this is the record that lets
-        // a recipient claim one, and the only place the password hash is kept.
-        `CREATE TABLE IF NOT EXISTS mail_shares (
-          id TEXT PRIMARY KEY,
-          object_key TEXT NOT NULL,
-          filename TEXT NOT NULL,
-          content_type TEXT,
-          size INTEGER NOT NULL DEFAULT 0,
-          password_hash TEXT,
-          owner TEXT,
-          created_at TEXT,
-          expires_at TEXT,
-          downloads INTEGER NOT NULL DEFAULT 0,
-          max_downloads INTEGER,
-          revoked INTEGER NOT NULL DEFAULT 0
-        )`,
-        `CREATE INDEX IF NOT EXISTS mail_shares_owner_idx ON mail_shares (owner, created_at DESC)`,
-        // Folder counts walk the whole mailbox index and Turso meters every entry; an
-        // in-memory cache dies with the instance, and instances churn under polling. One
-        // row here outlives them all.
-        // What this mailbox has learned about a correspondent by handling their mail.
-        // Judgement comes from here first and from fixed rules second, so the same sender
-        // can be trusted in one mailbox and refused in another.
-        `CREATE TABLE IF NOT EXISTS mail_sender_reputation (
-          owner TEXT NOT NULL,
-          domain TEXT NOT NULL,
-          received INTEGER NOT NULL DEFAULT 0,
-          trashed INTEGER NOT NULL DEFAULT 0,
-          marked_spam INTEGER NOT NULL DEFAULT 0,
-          replied INTEGER NOT NULL DEFAULT 0,
-          first_seen TEXT,
-          last_seen TEXT,
-          PRIMARY KEY (owner, domain)
-        )`,
-        `CREATE TABLE IF NOT EXISTS mail_counts_cache (
-          owner TEXT PRIMARY KEY,
-          computed_at TEXT NOT NULL,
-          counts TEXT NOT NULL
-        )`,
-        // Sending later is ours to keep, not the provider's. SES has no notion of it and
-        // dropped the instruction silently; Brevo refuses outright; a Resend-shaped host
-        // may or may not honour it. Parking the prepared message here means the delay
-        // behaves the same whoever carries the mail in the end.
-        `CREATE TABLE IF NOT EXISTS mail_scheduled (
-          id TEXT PRIMARY KEY,
-          owner TEXT NOT NULL,
-          send_after TEXT NOT NULL,
-          status TEXT NOT NULL DEFAULT 'pending',
-          payload TEXT NOT NULL,
-          attempts INTEGER NOT NULL DEFAULT 0,
-          last_error TEXT,
-          sent_id TEXT,
-          created_at TEXT NOT NULL
-        )`,
-        `CREATE INDEX IF NOT EXISTS mail_scheduled_due_idx ON mail_scheduled (status, send_after)`,
-        `CREATE INDEX IF NOT EXISTS mail_scheduled_owner_idx ON mail_scheduled (lower(owner), send_after)`,
-        // Full-text search belongs in the database, not the browser. The client used to
-        // pull the mailbox down and filter it in JS, which cannot hold once the archive
-        // runs to six figures.
-        `CREATE VIRTUAL TABLE IF NOT EXISTS mail_inbox_fts USING fts5(
-          subject, body_text, from_addr, to_addrs,
-          content='mail_inbox', content_rowid='rowid', tokenize='porter unicode61'
-        )`,
-        `CREATE TRIGGER IF NOT EXISTS mail_inbox_fts_ai AFTER INSERT ON mail_inbox BEGIN
-          INSERT INTO mail_inbox_fts(rowid, subject, body_text, from_addr, to_addrs)
-          VALUES (new.rowid, new.subject, new.body_text, new.from_addr, new.to_addrs);
-        END`,
-        `CREATE TRIGGER IF NOT EXISTS mail_inbox_fts_ad AFTER DELETE ON mail_inbox BEGIN
-          INSERT INTO mail_inbox_fts(mail_inbox_fts, rowid, subject, body_text, from_addr, to_addrs)
-          VALUES ('delete', old.rowid, old.subject, old.body_text, old.from_addr, old.to_addrs);
-        END`,
-        // Flags change constantly and the indexed text almost never does; re-tokenising
-        // a whole body to mark it read was metered work for nothing.
-        `CREATE TRIGGER IF NOT EXISTS mail_inbox_fts_au AFTER UPDATE ON mail_inbox
-         WHEN old.subject IS NOT new.subject OR old.body_text IS NOT new.body_text
-           OR old.from_addr IS NOT new.from_addr OR old.to_addrs IS NOT new.to_addrs
-         BEGIN
-          INSERT INTO mail_inbox_fts(mail_inbox_fts, rowid, subject, body_text, from_addr, to_addrs)
-          VALUES ('delete', old.rowid, old.subject, old.body_text, old.from_addr, old.to_addrs);
-          INSERT INTO mail_inbox_fts(rowid, subject, body_text, from_addr, to_addrs)
-          VALUES (new.rowid, new.subject, new.body_text, new.from_addr, new.to_addrs);
-        END`,
-        `CREATE INDEX IF NOT EXISTS mail_inbox_received_idx ON mail_inbox (received_at DESC)`,
-        `CREATE TABLE IF NOT EXISTS mail_login_challenges (
-          id TEXT PRIMARY KEY,
-          email TEXT NOT NULL,
-          purpose TEXT NOT NULL,
-          expires_at TEXT NOT NULL,
-          code_hash TEXT,
-          code_sent_at TEXT,
-          attempts INTEGER NOT NULL DEFAULT 0
-        )`,
-        `CREATE TABLE IF NOT EXISTS mail_signins (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          email TEXT NOT NULL,
-          at TEXT NOT NULL,
-          ip TEXT,
-          user_agent TEXT,
-          method TEXT,
-          outcome TEXT NOT NULL
-        )`,
-        `CREATE INDEX IF NOT EXISTS mail_signins_email_idx ON mail_signins (email, at DESC)`,
-        `CREATE TABLE IF NOT EXISTS mail_reset_tokens (
-          token TEXT PRIMARY KEY,
-          email TEXT,
-          expires_at TEXT
-        )`,
-        `CREATE TABLE IF NOT EXISTS mail_stash (
-          owner TEXT,
-          kind TEXT,
-          id TEXT,
-          data TEXT,
-          updated_at TEXT,
-          PRIMARY KEY (owner, kind, id)
-        )`,
-        `CREATE TABLE IF NOT EXISTS mail_webhook_events (
-          id TEXT PRIMARY KEY,
-          handled_at TEXT,
-          status TEXT NOT NULL DEFAULT 'working'
-        )`,
-        `CREATE INDEX IF NOT EXISTS mail_webhook_events_age_idx ON mail_webhook_events (handled_at)`,
-      ])
+export const ensureMailSchema: () => Promise<void> = tenantOnce(async () => {
+  await dbBatch([
+    `CREATE TABLE IF NOT EXISTS mail_inbox (
+      id TEXT PRIMARY KEY,
+      from_addr TEXT,
+      to_addrs TEXT,
+      cc TEXT,
+      bcc TEXT,
+      reply_to TEXT,
+      subject TEXT,
+      html TEXT,
+      body_text TEXT,
+      headers TEXT,
+      received_at TEXT,
+      read INTEGER NOT NULL DEFAULT 0,
+      attachments TEXT,
+      starred INTEGER NOT NULL DEFAULT 0,
+      archived INTEGER NOT NULL DEFAULT 0,
+      trashed INTEGER NOT NULL DEFAULT 0,
+      labels TEXT,
+      owner TEXT
+    )`,
+    `CREATE INDEX IF NOT EXISTS mail_inbox_received_idx ON mail_inbox (received_at DESC)`,
+    `CREATE INDEX IF NOT EXISTS mail_inbox_owner_idx ON mail_inbox (lower(owner))`,
+    // The list always filters by mailbox and folder and sorts by date. Without an
+    // index carrying all three, SQLite reads every matching row into a temp B-tree to
+    // sort it and then discards all but one page.
+    `CREATE INDEX IF NOT EXISTS mail_inbox_list_idx ON mail_inbox (lower(owner), archived, trashed, received_at DESC, id DESC)`,
+    `CREATE INDEX IF NOT EXISTS mail_inbox_owner_recent_idx ON mail_inbox (lower(owner), received_at DESC, id DESC)`,
+    // Trash and Starred cannot use the list index: archived sits ahead of trashed in it
+    // and is unconstrained for those two folders, so SQLite fell back to walking the
+    // mailbox in date order — 45,000 rows read to find the 52 that were in the bin.
+    `CREATE INDEX IF NOT EXISTS mail_inbox_owner_trash_idx ON mail_inbox (lower(owner), trashed, received_at DESC, id DESC)`,
+    `CREATE INDEX IF NOT EXISTS mail_inbox_owner_starred_idx ON mail_inbox (lower(owner), starred, trashed, received_at DESC, id DESC)`,
+    // The folder counts read only these five columns. Without them all in one index
+    // SQLite walks the rows themselves, and a row here can carry 50KB of html — which
+    // turned a five-number summary into a 37-second scan on the larger mailboxes.
+    `CREATE INDEX IF NOT EXISTS mail_inbox_counts_idx ON mail_inbox (lower(owner), archived, trashed, read, starred)`,
+    `CREATE TABLE IF NOT EXISTS mail_threads (
+      owner TEXT NOT NULL,
+      thread_id TEXT NOT NULL,
+      subject_key TEXT NOT NULL,
+      subject TEXT,
+      first_at TEXT NOT NULL,
+      latest_at TEXT NOT NULL,
+      latest_id TEXT,
+      count INTEGER NOT NULL DEFAULT 0,
+      unread_count INTEGER NOT NULL DEFAULT 0,
+      starred_count INTEGER NOT NULL DEFAULT 0,
+      inbox_count INTEGER NOT NULL DEFAULT 0,
+      archived_count INTEGER NOT NULL DEFAULT 0,
+      trashed_count INTEGER NOT NULL DEFAULT 0,
+      attach_count INTEGER NOT NULL DEFAULT 0,
+      senders TEXT,
+      snippet TEXT,
+      labels TEXT,
+      PRIMARY KEY (owner, thread_id)
+    )`,
+    `CREATE INDEX IF NOT EXISTS mail_threads_latest_idx ON mail_threads (owner, latest_at DESC)`,
+    `CREATE INDEX IF NOT EXISTS mail_threads_key_idx ON mail_threads (owner, subject_key, latest_at DESC)`,
+    `CREATE INDEX IF NOT EXISTS mail_threads_list_idx ON mail_threads (owner, latest_at DESC, thread_id DESC)`,
+    `CREATE INDEX IF NOT EXISTS mail_inbox_folder_idx ON mail_inbox (archived, trashed, received_at DESC, id DESC)`,
+    `CREATE INDEX IF NOT EXISTS mail_inbox_starred_idx ON mail_inbox (starred, trashed, received_at DESC, id DESC)`,
+    // Finds rows whose body still sits in the database. Partial, so it shrinks to
+    // nothing as bodies move to the bucket instead of growing with the mailbox.
+    `CREATE INDEX IF NOT EXISTS mail_inbox_html_pending_idx ON mail_inbox (id) WHERE html IS NOT NULL AND html != ''`,
+    // password_hash is nullable: invited accounts exist before a password is set.
+    `CREATE TABLE IF NOT EXISTS mail_accounts (
+      email TEXT PRIMARY KEY,
+      password_hash TEXT,
+      role TEXT NOT NULL DEFAULT 'member',
+      name TEXT,
+      address TEXT,
+      status TEXT NOT NULL DEFAULT 'active',
+      created_at TEXT,
+      invited_by TEXT
+    )`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS mail_accounts_address_key ON mail_accounts (lower(address)) WHERE address IS NOT NULL`,
+    `CREATE TABLE IF NOT EXISTS mail_sent_flags (
+      email_id TEXT PRIMARY KEY,
+      starred INTEGER NOT NULL DEFAULT 0,
+      archived INTEGER NOT NULL DEFAULT 0,
+      trashed INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT
+    )`,
+    // Full copies of what we've sent. The Sent folder used to read live from the
+    // provider, which meant the history existed nowhere else — this makes it ours.
+    `CREATE TABLE IF NOT EXISTS mail_sent (
+      id TEXT PRIMARY KEY,
+      from_addr TEXT,
+      to_addrs TEXT,
+      cc TEXT,
+      bcc TEXT,
+      reply_to TEXT,
+      subject TEXT,
+      html TEXT,
+      body_text TEXT,
+      created_at TEXT,
+      last_event TEXT,
+      provider TEXT,
+      archived_at TEXT,
+      attachments TEXT
+    )`,
+    `CREATE INDEX IF NOT EXISTS mail_sent_created_idx ON mail_sent (created_at DESC)`,
+    // Covers the Sent list query. Bodies sit before created_at in the row, so without
+    // this SQLite walks every message's overflow pages just to read its date.
+    `CREATE INDEX IF NOT EXISTS mail_sent_list_idx ON mail_sent (created_at DESC, id, from_addr, to_addrs, cc, bcc, reply_to, subject, last_event)`,
+    `CREATE TABLE IF NOT EXISTS mail_sent_meta (
+      email_id TEXT PRIMARY KEY,
+      owner TEXT,
+      is_auto INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT,
+      in_reply_to TEXT
+    )`,
+    `CREATE TABLE IF NOT EXISTS mail_pixels (
+      pixel_id TEXT PRIMARY KEY,
+      email_id TEXT,
+      recipient TEXT,
+      subject TEXT,
+      open_count INTEGER NOT NULL DEFAULT 0,
+      opened_at TEXT,
+      created_at TEXT
+    )`,
+    `CREATE INDEX IF NOT EXISTS mail_pixels_email_idx ON mail_pixels (email_id)`,
+    `CREATE TABLE IF NOT EXISTS mail_contacts (
+      email TEXT PRIMARY KEY,
+      name TEXT,
+      seen_count INTEGER NOT NULL DEFAULT 1,
+      last_seen TEXT
+    )`,
+    `CREATE TABLE IF NOT EXISTS mail_push_subscriptions (
+      endpoint TEXT PRIMARY KEY,
+      owner TEXT NOT NULL,
+      subscription TEXT NOT NULL,
+      created_at TEXT
+    )`,
+    `CREATE INDEX IF NOT EXISTS mail_push_owner_idx ON mail_push_subscriptions (owner)`,
+    `CREATE TABLE IF NOT EXISTS mail_settings (
+      owner TEXT PRIMARY KEY,
+      data TEXT
+    )`,
+    `CREATE TABLE IF NOT EXISTS mail_blocked (
+      address TEXT PRIMARY KEY,
+      reason TEXT NOT NULL,
+      detail TEXT,
+      created_at TEXT NOT NULL
+    )`,
+    `CREATE TABLE IF NOT EXISTS mail_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      email_id TEXT,
+      type TEXT,
+      at TEXT,
+      meta TEXT
+    )`,
+    `CREATE INDEX IF NOT EXISTS mail_events_at_idx ON mail_events (at DESC)`,
+    // Large attachments live in object storage; this is the record that lets
+    // a recipient claim one, and the only place the password hash is kept.
+    `CREATE TABLE IF NOT EXISTS mail_shares (
+      id TEXT PRIMARY KEY,
+      object_key TEXT NOT NULL,
+      filename TEXT NOT NULL,
+      content_type TEXT,
+      size INTEGER NOT NULL DEFAULT 0,
+      password_hash TEXT,
+      owner TEXT,
+      created_at TEXT,
+      expires_at TEXT,
+      downloads INTEGER NOT NULL DEFAULT 0,
+      max_downloads INTEGER,
+      revoked INTEGER NOT NULL DEFAULT 0
+    )`,
+    `CREATE INDEX IF NOT EXISTS mail_shares_owner_idx ON mail_shares (owner, created_at DESC)`,
+    // Folder counts walk the whole mailbox index and Turso meters every entry; an
+    // in-memory cache dies with the instance, and instances churn under polling. One
+    // row here outlives them all.
+    // What this mailbox has learned about a correspondent by handling their mail.
+    // Judgement comes from here first and from fixed rules second, so the same sender
+    // can be trusted in one mailbox and refused in another.
+    `CREATE TABLE IF NOT EXISTS mail_sender_reputation (
+      owner TEXT NOT NULL,
+      domain TEXT NOT NULL,
+      received INTEGER NOT NULL DEFAULT 0,
+      trashed INTEGER NOT NULL DEFAULT 0,
+      marked_spam INTEGER NOT NULL DEFAULT 0,
+      replied INTEGER NOT NULL DEFAULT 0,
+      first_seen TEXT,
+      last_seen TEXT,
+      PRIMARY KEY (owner, domain)
+    )`,
+    `CREATE TABLE IF NOT EXISTS mail_counts_cache (
+      owner TEXT PRIMARY KEY,
+      computed_at TEXT NOT NULL,
+      counts TEXT NOT NULL
+    )`,
+    // Sending later is ours to keep, not the provider's. SES has no notion of it and
+    // dropped the instruction silently; Brevo refuses outright; a Resend-shaped host
+    // may or may not honour it. Parking the prepared message here means the delay
+    // behaves the same whoever carries the mail in the end.
+    `CREATE TABLE IF NOT EXISTS mail_scheduled (
+      id TEXT PRIMARY KEY,
+      owner TEXT NOT NULL,
+      send_after TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      payload TEXT NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      last_error TEXT,
+      sent_id TEXT,
+      created_at TEXT NOT NULL
+    )`,
+    `CREATE INDEX IF NOT EXISTS mail_scheduled_due_idx ON mail_scheduled (status, send_after)`,
+    `CREATE INDEX IF NOT EXISTS mail_scheduled_owner_idx ON mail_scheduled (lower(owner), send_after)`,
+    // Full-text search belongs in the database, not the browser. The client used to
+    // pull the mailbox down and filter it in JS, which cannot hold once the archive
+    // runs to six figures.
+    `CREATE VIRTUAL TABLE IF NOT EXISTS mail_inbox_fts USING fts5(
+      subject, body_text, from_addr, to_addrs,
+      content='mail_inbox', content_rowid='rowid', tokenize='porter unicode61'
+    )`,
+    `CREATE TRIGGER IF NOT EXISTS mail_inbox_fts_ai AFTER INSERT ON mail_inbox BEGIN
+      INSERT INTO mail_inbox_fts(rowid, subject, body_text, from_addr, to_addrs)
+      VALUES (new.rowid, new.subject, new.body_text, new.from_addr, new.to_addrs);
+    END`,
+    `CREATE TRIGGER IF NOT EXISTS mail_inbox_fts_ad AFTER DELETE ON mail_inbox BEGIN
+      INSERT INTO mail_inbox_fts(mail_inbox_fts, rowid, subject, body_text, from_addr, to_addrs)
+      VALUES ('delete', old.rowid, old.subject, old.body_text, old.from_addr, old.to_addrs);
+    END`,
+    // Flags change constantly and the indexed text almost never does; re-tokenising
+    // a whole body to mark it read was metered work for nothing.
+    `CREATE TRIGGER IF NOT EXISTS mail_inbox_fts_au AFTER UPDATE ON mail_inbox
+     WHEN old.subject IS NOT new.subject OR old.body_text IS NOT new.body_text
+       OR old.from_addr IS NOT new.from_addr OR old.to_addrs IS NOT new.to_addrs
+     BEGIN
+      INSERT INTO mail_inbox_fts(mail_inbox_fts, rowid, subject, body_text, from_addr, to_addrs)
+      VALUES ('delete', old.rowid, old.subject, old.body_text, old.from_addr, old.to_addrs);
+      INSERT INTO mail_inbox_fts(rowid, subject, body_text, from_addr, to_addrs)
+      VALUES (new.rowid, new.subject, new.body_text, new.from_addr, new.to_addrs);
+    END`,
+    `CREATE INDEX IF NOT EXISTS mail_inbox_received_idx ON mail_inbox (received_at DESC)`,
+    `CREATE TABLE IF NOT EXISTS mail_login_challenges (
+      id TEXT PRIMARY KEY,
+      email TEXT NOT NULL,
+      purpose TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      code_hash TEXT,
+      code_sent_at TEXT,
+      attempts INTEGER NOT NULL DEFAULT 0
+    )`,
+    `CREATE TABLE IF NOT EXISTS mail_signins (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      email TEXT NOT NULL,
+      at TEXT NOT NULL,
+      ip TEXT,
+      user_agent TEXT,
+      method TEXT,
+      outcome TEXT NOT NULL
+    )`,
+    `CREATE INDEX IF NOT EXISTS mail_signins_email_idx ON mail_signins (email, at DESC)`,
+    `CREATE TABLE IF NOT EXISTS mail_reset_tokens (
+      token TEXT PRIMARY KEY,
+      email TEXT,
+      expires_at TEXT
+    )`,
+    `CREATE TABLE IF NOT EXISTS mail_stash (
+      owner TEXT,
+      kind TEXT,
+      id TEXT,
+      data TEXT,
+      updated_at TEXT,
+      PRIMARY KEY (owner, kind, id)
+    )`,
+    `CREATE TABLE IF NOT EXISTS mail_webhook_events (
+      id TEXT PRIMARY KEY,
+      handled_at TEXT,
+      status TEXT NOT NULL DEFAULT 'working'
+    )`,
+    `CREATE INDEX IF NOT EXISTS mail_webhook_events_age_idx ON mail_webhook_events (handled_at)`,
+  ])
 
-      // SQLite has no ADD COLUMN IF NOT EXISTS, so this runs on its own and is
-      // allowed to fail: the second time round the column is already there.
-      await sqlRaw('ALTER TABLE mail_accounts ADD COLUMN password_is_default INTEGER NOT NULL DEFAULT 0')
-        .catch(() => {})
-      // Whether the mailbox was actually written to, or only copied. Stored rather than
-      // worked out per query: matching an address inside the cc JSON means a scan, and a
-      // mailbox here holds six figures of mail.
-      for (const column of ['country', 'region', 'city', 'timezone', 'client']) {
-        await sqlRaw(`ALTER TABLE mail_signins ADD COLUMN ${column} TEXT`).catch(() => {})
-      }
-      for (const column of [
-        'available_at TEXT',
-        'max_views INTEGER',
-        'views INTEGER NOT NULL DEFAULT 0',
-        "access TEXT NOT NULL DEFAULT 'download'",
-      ]) {
-        await sqlRaw(`ALTER TABLE mail_shares ADD COLUMN ${column}`).catch(() => {})
-      }
-      await sqlRaw(`CREATE TABLE IF NOT EXISTS mail_sent_origin (
-        email_id TEXT PRIMARY KEY,
-        owner TEXT,
-        at TEXT NOT NULL,
-        ip TEXT,
-        user_agent TEXT,
-        device TEXT,
-        country TEXT,
-        region TEXT,
-        city TEXT,
-        timezone TEXT,
-        language TEXT
-      )`).catch(() => {})
-      await sqlRaw("ALTER TABLE mail_inbox ADD COLUMN addressed TEXT").catch(() => {})
-      // What the scanners and the sender's own domain said about this message.
-      await sqlRaw("ALTER TABLE mail_inbox ADD COLUMN risk TEXT").catch(() => {})
-      // High-confidence spam is held out of the inbox rather than merely labelled.
-      await sqlRaw("ALTER TABLE mail_inbox ADD COLUMN spam INTEGER NOT NULL DEFAULT 0").catch(() => {})
-      await sqlRaw("CREATE INDEX IF NOT EXISTS mail_inbox_spam_idx ON mail_inbox (lower(owner), spam, received_at DESC)").catch(() => {})
-      await sqlRaw("ALTER TABLE mail_inbox ADD COLUMN risk_reasons TEXT").catch(() => {})
-      await sqlRaw('ALTER TABLE mail_sender_reputation ADD COLUMN trusted INTEGER NOT NULL DEFAULT 0').catch(() => {})
-      // The row in the list follows its newest message, so the conversation carries it too.
-      await sqlRaw("ALTER TABLE mail_threads ADD COLUMN addressed TEXT").catch(() => {})
-      // Worst verdict in the conversation, so a warning cannot hide behind a later reply.
-      await sqlRaw("ALTER TABLE mail_threads ADD COLUMN risk TEXT").catch(() => {})
-      await sqlRaw("ALTER TABLE mail_threads ADD COLUMN spam_count INTEGER NOT NULL DEFAULT 0").catch(() => {})
-      await sqlRaw('CREATE INDEX IF NOT EXISTS mail_inbox_addressed_idx ON mail_inbox (lower(owner), addressed, received_at DESC)')
-        .catch(() => {})
-      // Where a reset link goes when the account's own mailbox is the thing locked.
-      await sqlRaw('ALTER TABLE mail_accounts ADD COLUMN recovery_email TEXT').catch(() => {})
-      await sqlRaw('ALTER TABLE mail_accounts ADD COLUMN recovery_verified INTEGER NOT NULL DEFAULT 0').catch(() => {})
-      await sqlRaw('ALTER TABLE mail_accounts ADD COLUMN totp_secret TEXT').catch(() => {})
-      await sqlRaw('ALTER TABLE mail_accounts ADD COLUMN totp_pending TEXT').catch(() => {})
-      await sqlRaw('ALTER TABLE mail_accounts ADD COLUMN email_code_enabled INTEGER NOT NULL DEFAULT 0').catch(() => {})
-      await sqlRaw('ALTER TABLE mail_accounts ADD COLUMN pin_hash TEXT').catch(() => {})
-      await sqlRaw('ALTER TABLE mail_accounts ADD COLUMN pin_failed INTEGER NOT NULL DEFAULT 0').catch(() => {})
-      await sqlRaw('ALTER TABLE mail_accounts ADD COLUMN pin_locked INTEGER NOT NULL DEFAULT 0').catch(() => {})
-      // A link mailed to an unproven address must not be able to set a password.
-      await sqlRaw("ALTER TABLE mail_reset_tokens ADD COLUMN purpose TEXT NOT NULL DEFAULT 'reset'").catch(() => {})
-      await sqlRaw('ALTER TABLE mail_reset_tokens ADD COLUMN hashed INTEGER NOT NULL DEFAULT 0').catch(() => {})
-      for (const row of await sqlRaw('SELECT token FROM mail_reset_tokens WHERE hashed = 0')) {
-        const raw = String(row.token)
-        await sqlRaw('UPDATE mail_reset_tokens SET token = ?, hashed = 1 WHERE token = ? AND hashed = 0', [tokenDigest(raw), raw])
-      }
-      await sqlRaw("ALTER TABLE mail_webhook_events ADD COLUMN status TEXT NOT NULL DEFAULT 'working'")
-        .catch(() => {})
-      await sqlRaw('ALTER TABLE mail_sent ADD COLUMN attachments TEXT').catch(() => {})
-
-      // Drawing a list row needed the whole message: 24KB of body to show 320 characters
-      // of it, 5KB of headers to read three of them, and the attachment list to learn
-      // whether there was one. These hold just those answers.
-      await sqlRaw('ALTER TABLE mail_inbox ADD COLUMN snippet TEXT').catch(() => {})
-      await sqlRaw('ALTER TABLE mail_inbox ADD COLUMN thread_meta TEXT').catch(() => {})
-      await sqlRaw('ALTER TABLE mail_inbox ADD COLUMN attach_meta TEXT').catch(() => {})
-      // thread_id arrives by migration, so its index has to follow the column rather than
-      // sit in the batch above, where a fresh database has no such column yet.
-      await sqlRaw('ALTER TABLE mail_inbox ADD COLUMN thread_id TEXT').catch(() => {})
-      await sqlRaw('CREATE INDEX IF NOT EXISTS mail_inbox_thread_idx ON mail_inbox (lower(owner), thread_id, received_at DESC, id DESC)').catch(() => {})
-      await sqlRaw('CREATE INDEX IF NOT EXISTS mail_inbox_unread_thread_idx ON mail_inbox (thread_id) WHERE read = 0').catch(() => {})
-      await sqlRaw('CREATE INDEX IF NOT EXISTS mail_inbox_thread_any_idx ON mail_inbox (thread_id, received_at DESC, id DESC)').catch(() => {})
-      await sqlRaw(`CREATE INDEX IF NOT EXISTS mail_inbox_message_id_idx ON mail_inbox (json_extract(thread_meta, '$."message-id"'))`).catch(() => {})
-      await sqlRaw('ALTER TABLE mail_sent ADD COLUMN provider_id TEXT').catch(() => {})
-      await sqlRaw('CREATE INDEX IF NOT EXISTS mail_sent_provider_idx ON mail_sent (provider_id)').catch(() => {})
-      await sqlRaw("UPDATE mail_sent SET provider_id = id WHERE provider_id IS NULL AND provider = 'ses'").catch(() => {})
-
-      // Snooze. An ISO timestamp in the future means "not now": the message is out of the
-      // inbox until then and comes back on its own, because every folder decides from this
-      // column against the clock rather than from a flag some worker has to flip. There is
-      // no job to fall behind, and nothing to reconcile if one does.
-      await sqlRaw('ALTER TABLE mail_inbox ADD COLUMN snoozed_until TEXT').catch(() => {})
-      await sqlRaw('ALTER TABLE mail_threads ADD COLUMN snoozed_until TEXT').catch(() => {})
-      await sqlRaw('CREATE INDEX IF NOT EXISTS mail_inbox_snoozed_idx ON mail_inbox (lower(owner), snoozed_until, received_at DESC, id DESC)').catch(() => {})
-      await sqlRaw('CREATE INDEX IF NOT EXISTS mail_threads_snoozed_idx ON mail_threads (owner, snoozed_until, latest_at DESC)').catch(() => {})
-
-      // Seed the mailboxes this deployment serves — metadata only, never clobber an
-      // existing password_hash.
-      const sql = db()
-      for (const seat of MAIL_SEATS) {
-        // A seat never starts with a guessable password: the operator's initial one when
-        // MAIL_SEAT_INITIAL_PASSWORD is set, otherwise a random one nobody holds, so the
-        // first password comes from an admin or a reset link. Existing passwords are kept.
-        const seeded = await hashPassword(process.env.MAIL_SEAT_INITIAL_PASSWORD?.trim() || randomBytes(32).toString('base64url'))
-        await sql`
-          INSERT INTO mail_accounts (email, role, name, address, status, created_at, password_hash, password_is_default)
-          VALUES (${seat.email}, ${seat.role}, ${seat.name}, ${seat.address}, 'active', ${nowIso()}, ${seeded}, 1)
-          ON CONFLICT (email) DO UPDATE SET
-            status = 'active',
-            role = COALESCE(mail_accounts.role, excluded.role),
-            name = COALESCE(mail_accounts.name, excluded.name),
-            address = COALESCE(mail_accounts.address, excluded.address),
-            password_hash = COALESCE(mail_accounts.password_hash, excluded.password_hash),
-            password_is_default = CASE
-              WHEN mail_accounts.password_hash IS NULL THEN 1
-              ELSE mail_accounts.password_is_default END`
-      }
-    })().catch(err => {
-      // Reset so a transient failure can retry on the next call instead of caching a rejection.
-      schemaReady = null
-      throw err
-    })
+  // SQLite has no ADD COLUMN IF NOT EXISTS, so this runs on its own and is
+  // allowed to fail: the second time round the column is already there.
+  await sqlRaw('ALTER TABLE mail_accounts ADD COLUMN password_is_default INTEGER NOT NULL DEFAULT 0')
+    .catch(() => {})
+  // Whether the mailbox was actually written to, or only copied. Stored rather than
+  // worked out per query: matching an address inside the cc JSON means a scan, and a
+  // mailbox here holds six figures of mail.
+  for (const column of ['country', 'region', 'city', 'timezone', 'client']) {
+    await sqlRaw(`ALTER TABLE mail_signins ADD COLUMN ${column} TEXT`).catch(() => {})
   }
-  return schemaReady
-}
+  for (const column of [
+    'available_at TEXT',
+    'max_views INTEGER',
+    'views INTEGER NOT NULL DEFAULT 0',
+    "access TEXT NOT NULL DEFAULT 'download'",
+  ]) {
+    await sqlRaw(`ALTER TABLE mail_shares ADD COLUMN ${column}`).catch(() => {})
+  }
+  await sqlRaw(`CREATE TABLE IF NOT EXISTS mail_sent_origin (
+    email_id TEXT PRIMARY KEY,
+    owner TEXT,
+    at TEXT NOT NULL,
+    ip TEXT,
+    user_agent TEXT,
+    device TEXT,
+    country TEXT,
+    region TEXT,
+    city TEXT,
+    timezone TEXT,
+    language TEXT
+  )`).catch(() => {})
+  await sqlRaw("ALTER TABLE mail_inbox ADD COLUMN addressed TEXT").catch(() => {})
+  // What the scanners and the sender's own domain said about this message.
+  await sqlRaw("ALTER TABLE mail_inbox ADD COLUMN risk TEXT").catch(() => {})
+  // High-confidence spam is held out of the inbox rather than merely labelled.
+  await sqlRaw("ALTER TABLE mail_inbox ADD COLUMN spam INTEGER NOT NULL DEFAULT 0").catch(() => {})
+  await sqlRaw("CREATE INDEX IF NOT EXISTS mail_inbox_spam_idx ON mail_inbox (lower(owner), spam, received_at DESC)").catch(() => {})
+  await sqlRaw("ALTER TABLE mail_inbox ADD COLUMN risk_reasons TEXT").catch(() => {})
+  await sqlRaw('ALTER TABLE mail_sender_reputation ADD COLUMN trusted INTEGER NOT NULL DEFAULT 0').catch(() => {})
+  // The row in the list follows its newest message, so the conversation carries it too.
+  await sqlRaw("ALTER TABLE mail_threads ADD COLUMN addressed TEXT").catch(() => {})
+  // Worst verdict in the conversation, so a warning cannot hide behind a later reply.
+  await sqlRaw("ALTER TABLE mail_threads ADD COLUMN risk TEXT").catch(() => {})
+  await sqlRaw("ALTER TABLE mail_threads ADD COLUMN spam_count INTEGER NOT NULL DEFAULT 0").catch(() => {})
+  await sqlRaw('CREATE INDEX IF NOT EXISTS mail_inbox_addressed_idx ON mail_inbox (lower(owner), addressed, received_at DESC)')
+    .catch(() => {})
+  // Where a reset link goes when the account's own mailbox is the thing locked.
+  await sqlRaw('ALTER TABLE mail_accounts ADD COLUMN recovery_email TEXT').catch(() => {})
+  await sqlRaw('ALTER TABLE mail_accounts ADD COLUMN recovery_verified INTEGER NOT NULL DEFAULT 0').catch(() => {})
+  await sqlRaw('ALTER TABLE mail_accounts ADD COLUMN totp_secret TEXT').catch(() => {})
+  await sqlRaw('ALTER TABLE mail_accounts ADD COLUMN totp_pending TEXT').catch(() => {})
+  await sqlRaw('ALTER TABLE mail_accounts ADD COLUMN email_code_enabled INTEGER NOT NULL DEFAULT 0').catch(() => {})
+  await sqlRaw('ALTER TABLE mail_accounts ADD COLUMN pin_hash TEXT').catch(() => {})
+  await sqlRaw('ALTER TABLE mail_accounts ADD COLUMN pin_failed INTEGER NOT NULL DEFAULT 0').catch(() => {})
+  await sqlRaw('ALTER TABLE mail_accounts ADD COLUMN pin_locked INTEGER NOT NULL DEFAULT 0').catch(() => {})
+  // A link mailed to an unproven address must not be able to set a password.
+  await sqlRaw("ALTER TABLE mail_reset_tokens ADD COLUMN purpose TEXT NOT NULL DEFAULT 'reset'").catch(() => {})
+  await sqlRaw('ALTER TABLE mail_reset_tokens ADD COLUMN hashed INTEGER NOT NULL DEFAULT 0').catch(() => {})
+  for (const row of await sqlRaw('SELECT token FROM mail_reset_tokens WHERE hashed = 0')) {
+    const raw = String(row.token)
+    await sqlRaw('UPDATE mail_reset_tokens SET token = ?, hashed = 1 WHERE token = ? AND hashed = 0', [tokenDigest(raw), raw])
+  }
+  await sqlRaw("ALTER TABLE mail_webhook_events ADD COLUMN status TEXT NOT NULL DEFAULT 'working'")
+    .catch(() => {})
+  await sqlRaw('ALTER TABLE mail_sent ADD COLUMN attachments TEXT').catch(() => {})
+
+  // Drawing a list row needed the whole message: 24KB of body to show 320 characters
+  // of it, 5KB of headers to read three of them, and the attachment list to learn
+  // whether there was one. These hold just those answers.
+  await sqlRaw('ALTER TABLE mail_inbox ADD COLUMN snippet TEXT').catch(() => {})
+  await sqlRaw('ALTER TABLE mail_inbox ADD COLUMN thread_meta TEXT').catch(() => {})
+  await sqlRaw('ALTER TABLE mail_inbox ADD COLUMN attach_meta TEXT').catch(() => {})
+  // thread_id arrives by migration, so its index has to follow the column rather than
+  // sit in the batch above, where a fresh database has no such column yet.
+  await sqlRaw('ALTER TABLE mail_inbox ADD COLUMN thread_id TEXT').catch(() => {})
+  await sqlRaw('CREATE INDEX IF NOT EXISTS mail_inbox_thread_idx ON mail_inbox (lower(owner), thread_id, received_at DESC, id DESC)').catch(() => {})
+  await sqlRaw('CREATE INDEX IF NOT EXISTS mail_inbox_unread_thread_idx ON mail_inbox (thread_id) WHERE read = 0').catch(() => {})
+  await sqlRaw('CREATE INDEX IF NOT EXISTS mail_inbox_thread_any_idx ON mail_inbox (thread_id, received_at DESC, id DESC)').catch(() => {})
+  await sqlRaw(`CREATE INDEX IF NOT EXISTS mail_inbox_message_id_idx ON mail_inbox (json_extract(thread_meta, '$."message-id"'))`).catch(() => {})
+  await sqlRaw('ALTER TABLE mail_sent ADD COLUMN provider_id TEXT').catch(() => {})
+  await sqlRaw('CREATE INDEX IF NOT EXISTS mail_sent_provider_idx ON mail_sent (provider_id)').catch(() => {})
+  await sqlRaw("UPDATE mail_sent SET provider_id = id WHERE provider_id IS NULL AND provider = 'ses'").catch(() => {})
+
+  // Snooze. An ISO timestamp in the future means "not now": the message is out of the
+  // inbox until then and comes back on its own, because every folder decides from this
+  // column against the clock rather than from a flag some worker has to flip. There is
+  // no job to fall behind, and nothing to reconcile if one does.
+  await sqlRaw('ALTER TABLE mail_inbox ADD COLUMN snoozed_until TEXT').catch(() => {})
+  await sqlRaw('ALTER TABLE mail_threads ADD COLUMN snoozed_until TEXT').catch(() => {})
+  await sqlRaw('CREATE INDEX IF NOT EXISTS mail_inbox_snoozed_idx ON mail_inbox (lower(owner), snoozed_until, received_at DESC, id DESC)').catch(() => {})
+  await sqlRaw('CREATE INDEX IF NOT EXISTS mail_threads_snoozed_idx ON mail_threads (owner, snoozed_until, latest_at DESC)').catch(() => {})
+
+  // Seed the mailboxes this deployment serves — metadata only, never clobber an
+  // existing password_hash.
+  const sql = db()
+  for (const seat of MAIL_SEATS) {
+    // A seat never starts with a guessable password: the operator's initial one when
+    // MAIL_SEAT_INITIAL_PASSWORD is set, otherwise a random one nobody holds, so the
+    // first password comes from an admin or a reset link. Existing passwords are kept.
+    const seeded = await hashPassword(process.env.MAIL_SEAT_INITIAL_PASSWORD?.trim() || randomBytes(32).toString('base64url'))
+    await sql`
+      INSERT INTO mail_accounts (email, role, name, address, status, created_at, password_hash, password_is_default)
+      VALUES (${seat.email}, ${seat.role}, ${seat.name}, ${seat.address}, 'active', ${nowIso()}, ${seeded}, 1)
+      ON CONFLICT (email) DO UPDATE SET
+        status = 'active',
+        role = COALESCE(mail_accounts.role, excluded.role),
+        name = COALESCE(mail_accounts.name, excluded.name),
+        address = COALESCE(mail_accounts.address, excluded.address),
+        password_hash = COALESCE(mail_accounts.password_hash, excluded.password_hash),
+        password_is_default = CASE
+          WHEN mail_accounts.password_hash IS NULL THEN 1
+          ELSE mail_accounts.password_is_default END`
+  }
+})
 
 // ── Inbox ──────────────────────────────────────────────────────
 
@@ -1665,7 +1656,7 @@ async function htmlFromBucket(key: unknown): Promise<string | null> {
 const WARM_BATCH = 400
 const WARM_CONCURRENCY = 4
 const WARM_PAUSE_MS = 250
-let bodyCacheWarming: Promise<void> | null = null
+const bodyCacheWarming = new Set<string>()
 
 /**
  * Imported mail keeps its HTML in the bucket, a round trip away from every open. The
@@ -1673,8 +1664,10 @@ let bodyCacheWarming: Promise<void> | null = null
  * budget, so opening recent old mail reads from disk instead of waiting on the bucket.
  */
 export function startBodyCacheWarm(): void {
-  if (bodyCacheWarming || !bodyCacheEnabled() || process.env.BODY_CACHE_WARM === 'off') return
-  bodyCacheWarming = warmBodyCache().catch(err => console.warn('[body-cache] warming stopped', err))
+  const key = tenantKey()
+  if (bodyCacheWarming.has(key) || !bodyCacheEnabled() || process.env.BODY_CACHE_WARM === 'off') return
+  bodyCacheWarming.add(key)
+  void warmBodyCache().catch(err => console.warn('[body-cache] warming stopped', err))
 }
 
 async function warmBodyCache(): Promise<void> {
@@ -3017,31 +3010,23 @@ export async function deleteDraftIn(mailboxes: string[], id: string): Promise<vo
   }
 }
 
-let draftsMoved: Promise<void> | null = null
-
 /**
  * Drafts were once filed under the signed-in account's email. They belong to the mailbox
  * they are written from, so an admin switching to that mailbox finds them.
  */
-function moveDraftsToMailboxes(): Promise<void> {
-  draftsMoved ??= (async () => {
-    const sql = db()
-    const accounts = (await sql`SELECT email, address FROM mail_accounts WHERE address IS NOT NULL`) as Array<Record<string, unknown>>
-    for (const row of accounts) {
-      const email = String(row.email).toLowerCase()
-      const address = String(row.address).toLowerCase()
-      if (email !== address) {
-        await sql`UPDATE OR IGNORE mail_stash SET owner = ${address} WHERE kind = 'draft' AND owner = ${email}`
-      }
+const moveDraftsToMailboxes: () => Promise<void> = tenantOnce(async () => {
+  const sql = db()
+  const accounts = (await sql`SELECT email, address FROM mail_accounts WHERE address IS NOT NULL`) as Array<Record<string, unknown>>
+  for (const row of accounts) {
+    const email = String(row.email).toLowerCase()
+    const address = String(row.address).toLowerCase()
+    if (email !== address) {
+      await sql`UPDATE OR IGNORE mail_stash SET owner = ${address} WHERE kind = 'draft' AND owner = ${email}`
     }
-    const shared = (process.env.MAIL_FROM ?? '').replace(/^.*<|>$/g, '').trim().toLowerCase()
-    if (shared) await sql`UPDATE OR IGNORE mail_stash SET owner = ${shared} WHERE kind = 'draft' AND owner = 'local@dev'`
-  })().catch(error => {
-    draftsMoved = null
-    throw error
-  })
-  return draftsMoved
-}
+  }
+  const shared = (process.env.MAIL_FROM ?? '').replace(/^.*<|>$/g, '').trim().toLowerCase()
+  if (shared) await sql`UPDATE OR IGNORE mail_stash SET owner = ${shared} WHERE kind = 'draft' AND owner = 'local@dev'`
+})
 
 export async function deleteStash(owner: string, kind: string, id: string): Promise<void> {
   await ensureMailSchema()
