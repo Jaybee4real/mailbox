@@ -33,7 +33,7 @@ const ready = tenantOnce(() => tursoQuery(`CREATE TABLE IF NOT EXISTS mail_mobil
   )`)
     .then(() => tursoQuery('ALTER TABLE mail_mobile_sessions ADD COLUMN push_kind TEXT').catch(() => {}))
     .then(() => Promise.all(APP_COLUMNS.map(column => tursoQuery(`ALTER TABLE mail_mobile_sessions ADD COLUMN ${column} TEXT`).catch(() => {})))))
-export async function issueMobileSession(email: string, fingerprint: string, device = 'Vela Mail') {
+export async function issueMobileSession(email: string, fingerprint: string, device = 'Vela mobile app') {
   await ready()
   const token = `vm_${randomBytes(32).toString('base64url')}`
   const id = randomBytes(16).toString('hex')
