@@ -127,6 +127,13 @@ export async function POST(req: Request) {
   const name = body.name?.trim() || null
   const domain = resolveDomain(body.domain)
   if (!domain) return NextResponse.json({ ok: false, error: 'That mail domain is not available' }, { status: 400 })
+  const seatLimit = Number(process.env.MAIL_SEAT_LIMIT) || 0
+  if (!existing && seatLimit > 0 && (await listAccounts()).length >= seatLimit) {
+    return NextResponse.json(
+      { ok: false, error: `Your plan covers ${seatLimit} ${seatLimit === 1 ? 'mailbox' : 'mailboxes'}, and all of them are in use. Add mailboxes from Vela billing first.` },
+      { status: 403 },
+    )
+  }
   const address = existing?.address ?? (await uniqueAddress(body.handle || name || sendTo, domain))
   const email = separateSignIn ? address : sendTo
 
