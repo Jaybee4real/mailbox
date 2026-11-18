@@ -35,7 +35,8 @@ const hmac = (key: Buffer | string, value: string) => createHmac('sha256', key).
 
 /** Each path segment is encoded, but the slashes between them are not. */
 function encodeKey(key: string): string {
-  return key.split('/').map(segment => encodeURIComponent(segment)).join('/')
+  const prefix = (process.env.S3_KEY_PREFIX ?? '').trim().replace(/^\/+|\/+$/g, '')
+  return (prefix ? `${prefix}/${key}` : key).split('/').map(segment => encodeURIComponent(segment)).join('/')
 }
 
 function signingKey(secret: string, date: string): Buffer {

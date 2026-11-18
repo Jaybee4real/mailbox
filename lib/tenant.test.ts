@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
-import { tenantStorage, overlayEnvironment } from '../server/tenancy.mjs'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { tenantStorage, overlayEnvironment, tenantRegistry, saveTenant, validateTenantInput, adminAuthorized } from '../server/tenancy.mjs'
 
 const storage = tenantStorage()
 const base: NodeJS.ProcessEnv = { ...process.env, MAIL_ADDRESS_DOMAIN: 'base.example', BRAND_NAME: 'Base' }
@@ -58,6 +61,35 @@ async function main() {
   for (let attempt = 0; attempt < 3; attempt += 1) storage.run(alpha, () => rateLimit('login:ada', 3, 60_000))
   assert.ok(storage.run(alpha, () => rateLimit('login:ada', 3, 60_000)), 'the fourth attempt in one tenant is limited')
   assert.equal(storage.run(beta, () => rateLimit('login:ada', 3, 60_000)), null, 'another tenant keeps its own budget')
+
+  assert.equal(validateTenantInput('Bad Slug', {}), 'slug must be 2-40 lowercase letters, digits or dashes')
+  assert.equal(validateTenantInput('acme', { hosts: ['not a host'] }), 'every host must be a hostname')
+  assert.equal(validateTenantInput('acme', { env: { MAILBOX_ADMIN_TOKEN: 'x' } }), 'env key MAILBOX_ADMIN_TOKEN is not allowed')
+  assert.equal(validateTenantInput('acme', { hosts: ['mail.example.com'], env: { BRAND_NAME: 'Example' } }), null)
+
+  const directory = mkdtempSync(join(tmpdir(), 'tenants-'))
+  const registry = tenantRegistry(`file:${join(directory, 'registry.sqlite')}`)
+  await registry.refresh()
+  const first = await saveTenant(registry.client, 'example', { hosts: ['Mail.Example.com'], env: { BRAND_NAME: 'Example' } }, directory)
+  assert.deepEqual(first.hosts, ['mail.example.com'])
+  assert.ok(first.envKeys.includes('MAIL_SESSION_SECRET') && first.envKeys.includes('S3_KEY_PREFIX'))
+  const stored = async () => JSON.parse(String((await registry.client.execute("SELECT env FROM tenants WHERE slug = 'example'")).rows[0].env))
+  const secretBefore = (await stored()).MAIL_SESSION_SECRET
+  await saveTenant(registry.client, 'example', { env: { BRAND_NAME: 'Example Ltd' } }, directory)
+  const after = await stored()
+  assert.equal(after.MAIL_SESSION_SECRET, secretBefore, 'an update keeps the session secret')
+  assert.equal(after.BRAND_NAME, 'Example Ltd')
+  assert.equal(after.DATABASE_URL, `file:${join(directory, 'example', 'mail.sqlite')}`)
+  await assert.rejects(saveTenant(registry.client, 'other', { hosts: ['mail.example.com'] }, directory), /already belongs to example/)
+  await registry.refresh()
+  assert.equal((await registry.lookup('mail.example.com'))?.slug, 'example')
+  await saveTenant(registry.client, 'example', { status: 'suspended' }, directory)
+  await registry.refresh()
+  assert.equal(await registry.lookup('mail.example.com'), null, 'a suspended tenant is not served')
+
+  assert.equal(adminAuthorized('Bearer right-token', 'right-token'), true)
+  assert.equal(adminAuthorized('Bearer wrong', 'right-token'), false)
+  assert.equal(adminAuthorized('Bearer anything', ''), false, 'no token configured means no admin access')
 
   console.log('tenant tests passed')
 }
