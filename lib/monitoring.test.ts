@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { ErrorEvent } from '@sentry/nextjs'
-import { scrubBreadcrumb, scrubEvent } from './monitoring.ts'
+import { isLocalHost, scrubBreadcrumb, scrubEvent } from './monitoring.ts'
 
 test('error reports carry no cookies, bodies, reset tokens or auth headers', () => {
   const event = scrubEvent({
@@ -34,4 +34,9 @@ test('error reports carry no cookies, bodies, reset tokens or auth headers', () 
 test('navigation breadcrumbs keep the page but drop its query', () => {
   const crumb = scrubBreadcrumb({ category: 'navigation', data: { from: '/mail?x=1', to: '/mail/reset?token=t' } })
   assert.deepEqual(crumb?.data, { from: '/mail', to: '/mail/reset' })
+})
+
+test('a mailbox served from this machine reports nothing, a deployed one does', () => {
+  for (const hostname of ['localhost', '127.0.0.1', '[::1]', '0.0.0.0', '192.168.100.68', '10.0.2.2', '172.20.1.5', 'mail.localhost', 'macbook.local', 'vela.test']) assert.equal(isLocalHost(hostname), true, hostname)
+  for (const hostname of ['mail.novacraft.africa', 'localhost.example.com', 'mail.testing.africa', '172.32.0.1', '46.224.216.142']) assert.equal(isLocalHost(hostname), false, hostname)
 })

@@ -23,6 +23,10 @@ const SECRET_NAME = /authorization|cookie|token|password|passcode|secret|otp|cod
 
 export const withoutQuery = (url: string) => url.split(/[?#]/)[0]
 
+const LOCAL_HOST = /^(localhost|\[::1\]|0\.0\.0\.0|(127|10)(\.\d{1,3}){3}|192\.168(\.\d{1,3}){2}|172\.(1[6-9]|2\d|3[01])(\.\d{1,3}){2})$|\.(localhost|local|test)$/i
+
+export const isLocalHost = (hostname: string): boolean => LOCAL_HOST.test(hostname)
+
 function scrubRecord(record: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
   if (!record) return record
   return Object.fromEntries(Object.entries(record).map(([name, value]) => [name, SECRET_NAME.test(name) ? '[scrubbed]' : value]))
