@@ -1,7 +1,7 @@
 'use client'
 
 import { CLIENT_BRAND } from './brand.client'
-import { DATA_COLLECTION, scrubBreadcrumb, scrubEvent, TRACES_SAMPLE_RATE, withoutQuery, type MonitoringKey } from './monitoring'
+import { DATA_COLLECTION, isLocalHost, scrubBreadcrumb, scrubEvent, TRACES_SAMPLE_RATE, withoutQuery, type MonitoringKey } from './monitoring'
 
 const POSTHOG_HOST = 'https://us.i.posthog.com'
 const URL_PROPERTIES = ['$current_url', '$referrer', '$initial_referrer', '$pathname', '$initial_current_url']
@@ -9,7 +9,7 @@ const URL_PROPERTIES = ['$current_url', '$referrer', '$initial_referrer', '$path
 const setting = (key: MonitoringKey) =>
   typeof window === 'undefined' ? '' : (window.__MAILBOX_BRAND_ENV__?.[key]?.trim() ?? '')
 
-const live = () => process.env.NODE_ENV === 'production'
+const live = () => process.env.NODE_ENV === 'production' && !isLocalHost(window.location.hostname)
 
 let errorsStarted = false
 let analyticsStarted = false
