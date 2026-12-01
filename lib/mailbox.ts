@@ -2707,6 +2707,14 @@ export async function recordSignin(email: string, entry: Omit<SigninRecord, 'at'
       ${entry.country ?? null}, ${entry.region ?? null}, ${entry.city ?? null}, ${entry.timezone ?? null}, ${entry.client ?? null})`
 }
 
+export async function countWrongPasswords(email: string, sinceIso: string): Promise<number> {
+  await ensureMailSchema()
+  const rows = await db()`
+    SELECT COUNT(*) AS failures FROM mail_signins
+    WHERE email = ${email.toLowerCase()} AND at >= ${sinceIso} AND outcome = 'wrong-password'`
+  return Number(rows[0]?.failures ?? 0)
+}
+
 export async function listSignins(email: string, limit = 30): Promise<SigninRecord[]> {
   await ensureMailSchema()
   const rows = await db()`

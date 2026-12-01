@@ -9,6 +9,7 @@ import { requestContext, requesterContext, signInBody, withDeviceCookie } from '
 import { guardRequest, guardSuccess, rateLimitedResponse } from '@/lib/vela'
 import { chargeNative, clearNativeAddress, humanCheck, nativeClient, turnstileSiteKey } from '@/lib/turnstile'
 import { CHALLENGE_TTL_MS, maskEmail, newChallengeId } from '@/lib/two-factor'
+import { nativeAccountCeiling } from '@/lib/native-ceiling'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -51,6 +52,10 @@ export async function POST(req: Request) {
   if (human) {
     if (seat && human.status === 403) void recordSignin(seat.email, { ...requestContext(req), method: 'password', outcome: 'human-check-failed' }).catch(() => {})
     return human
+  }
+  if (seat && nativeClient(req)) {
+    const ceiling = await nativeAccountCeiling(seat.email)
+    if (ceiling) return ceiling
   }
 
   const requester = requesterContext(req, seatKey)
