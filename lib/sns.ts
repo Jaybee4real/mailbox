@@ -49,7 +49,7 @@ async function fetchCert(url: string): Promise<string> {
  */
 export async function verifySns(envelope: SnsEnvelope, topicArn: string | undefined): Promise<boolean> {
   if (!topicArn || envelope.TopicArn !== topicArn) return false
-  if (!envelope.Signature || !envelope.SigningCertURL || !awsSnsUrl(envelope.SigningCertURL, '.pem')) return false
+  if (envelope.SignatureVersion !== '2' || !envelope.Signature || !envelope.SigningCertURL || !awsSnsUrl(envelope.SigningCertURL, '.pem')) return false
   const fields = SIGNED_FIELDS[envelope.Type]
   if (!fields) return false
   let canonical = ''
@@ -58,7 +58,7 @@ export async function verifySns(envelope: SnsEnvelope, topicArn: string | undefi
     if (value !== undefined && value !== null) canonical += `${field}\n${String(value)}\n`
   }
   try {
-    const verifier = createVerify(envelope.SignatureVersion === '2' ? 'RSA-SHA256' : 'RSA-SHA1')
+    const verifier = createVerify('RSA-SHA256')
     verifier.update(canonical, 'utf8')
     verifier.end()
     return verifier.verify(createPublicKey(await fetchCert(envelope.SigningCertURL)), Buffer.from(envelope.Signature, 'base64'))
