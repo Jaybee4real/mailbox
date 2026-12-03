@@ -22,16 +22,16 @@ process.env.MAIL_SEATS = '[]'
 process.env.MAIL_SUPPORT_EMAIL = 'hello@example.com'
 process.env.MAIL_ALL_INBOXES_ADDRESS = 'boss@example.com'
 
-const mailbox = await import('./mailbox.ts')
-const access = await import('./sent-access.ts')
+const modules = Promise.all([import('./mailbox.ts'), import('./sent-access.ts')])
 
 const member = { address: 'ada@example.com', role: 'member' as const }
 const shared = { address: 'hello@example.com', role: 'admin' as const }
 
-const sent = (id: string, from: string) =>
-  mailbox.recordSentMessage({ id, from, to: ['client@elsewhere.com'], cc: [], bcc: [], replyTo: [], subject: id, html: null, text: null, createdAt: new Date().toISOString(), lastEvent: null })
+const sent = async (id: string, from: string) =>
+  (await modules)[0].recordSentMessage({ id, from, to: ['client@elsewhere.com'], cc: [], bcc: [], replyTo: [], subject: id, html: null, text: null, createdAt: new Date().toISOString(), lastEvent: null })
 
 test('sent mail belongs to its assignment, else its sender, else the shared address', async () => {
+  const [mailbox, access] = await modules
   await mailbox.createAccount({ email: 'ada@example.com', address: 'ada@example.com', status: 'active' })
   await sent('from-ada', 'Ada <Ada@example.com>')
   await sent('from-shared', 'Example <hello@example.com>')
@@ -62,6 +62,7 @@ test('sent mail belongs to its assignment, else its sender, else the shared addr
 })
 
 test('removing an account kills its outstanding reset and invite links', async () => {
+  const [mailbox] = await modules
   await mailbox.createAccount({ email: 'leaver@example.com', address: 'leaver@example.com', status: 'pending' })
   await mailbox.createResetToken('leaver@example.com', 'invite-token', Date.now() + 3_600_000)
   await mailbox.createResetToken('ada@example.com', 'ada-token', Date.now() + 3_600_000)
@@ -73,6 +74,7 @@ test('removing an account kills its outstanding reset and invite links', async (
 })
 
 test('reset links are stored only as a digest and work once', async () => {
+  const [mailbox] = await modules
   await mailbox.createAccount({ email: 'hashed@example.com', address: 'hashed@example.com', status: 'active' })
   await mailbox.createResetToken('hashed@example.com', 'plain-reset-token', Date.now() + 3_600_000)
   const stored = await mailbox.db()`SELECT token FROM mail_reset_tokens WHERE email = 'hashed@example.com'`
@@ -84,6 +86,7 @@ test('reset links are stored only as a digest and work once', async () => {
 })
 
 test('received mail is readable by its owner, the shared address for unowned rows, and the all-inboxes reader', async () => {
+  const [mailbox, access] = await modules
   const received = (id: string, owner: string | null) =>
     mailbox.appendInbound({ id, from: 'client@elsewhere.com', to: ['x@example.com'], cc: [], bcc: [], replyTo: [], subject: id, html: null, text: null, headers: {}, receivedAt: new Date().toISOString(), read: false, attachments: [], owner })
   await received('to-ada', 'ada@example.com')
