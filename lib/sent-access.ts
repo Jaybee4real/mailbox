@@ -33,8 +33,9 @@ export async function sentOwners(ids: string[]): Promise<Record<string, string>>
   return owners
 }
 
-export async function mayReadSent(account: { address: string | null }, id: string): Promise<boolean> {
-  const scope = account.address?.trim().toLowerCase()
+export async function mayReadSent(viewer: Viewer, id: string): Promise<boolean> {
+  if (readsAllInboxes(viewer)) return true
+  const scope = viewer.address?.trim().toLowerCase()
   if (!scope) return false
   return (await sentOwners([id]))[id] === scope
 }

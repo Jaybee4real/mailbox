@@ -53,7 +53,11 @@ test('sent mail belongs to its assignment, else its sender, else the shared addr
   assert.equal(await access.mayReadSent(member, 'from-shared'), false)
   assert.equal(await access.mayReadSent(shared, 'from-shared'), true)
   assert.equal(await access.mayReadSent(shared, 'from-ada'), false)
-  assert.equal(await access.mayReadSent({ address: null }, 'from-ada'), false)
+  assert.equal(await access.mayReadSent({ address: null, role: 'member' }, 'from-ada'), false)
+  const boss = { address: 'boss@example.com', role: 'admin' as const }
+  assert.equal(await access.mayReadSent(boss, 'from-ada'), true, 'an admin who reads every inbox can open every sent message the list shows')
+  assert.equal(await access.mayReadSent(boss, 'from-shared'), true)
+  assert.equal(await access.mayReadSent({ address: 'boss@example.com', role: 'member' }, 'from-ada'), false, 'the named address alone is not enough')
 
   const everything = ['from-ada', 'assigned', 'from-shared']
   assert.deepEqual(await access.changeableSentIds(member, everything), ['from-ada', 'assigned'], "a colleague cannot trash someone else's Sent copy")

@@ -12,7 +12,7 @@ export async function GET(req: Request) {
   const account = await resolveAccount(req)
   const one = new URL(req.url).searchParams.get('id')
   if (one) {
-    if (!readsAllInboxes(account) && !(await mayReadSent(account, one))) return NextResponse.json({ ok: true, events: [] })
+    if (!(await mayReadSent(account, one))) return NextResponse.json({ ok: true, events: [] })
     return NextResponse.json({ ok: true, events: await readEventsFor(one) })
   }
   const events = await readEvents()
