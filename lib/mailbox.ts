@@ -2709,9 +2709,11 @@ export async function recordSignin(email: string, entry: Omit<SigninRecord, 'at'
 
 export async function countWrongPasswords(email: string, sinceIso: string): Promise<number> {
   await ensureMailSchema()
+  const address = email.toLowerCase()
   const rows = await db()`
     SELECT COUNT(*) AS failures FROM mail_signins
-    WHERE email = ${email.toLowerCase()} AND at >= ${sinceIso} AND outcome = 'wrong-password'`
+    WHERE email = ${address} AND at >= ${sinceIso} AND outcome = 'wrong-password'
+      AND at > COALESCE((SELECT MAX(at) FROM mail_signins WHERE email = ${address} AND outcome IN ('signed-in', 'second-step')), '')`
   return Number(rows[0]?.failures ?? 0)
 }
 

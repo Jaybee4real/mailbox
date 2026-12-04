@@ -27,8 +27,8 @@ async function velaEmails(apiKey: string, path: string, init: { method?: string;
 
 /**
  * Imported archives were never in Resend, and a provider drops its copy eventually anyway;
- * our own mail_sent row is the durable source, and the provider is asked only for the
- * details it alone holds (attachment links, schedule, delivery state).
+ * our own mail_sent row is the durable source, and the provider is asked only about mail
+ * we never stored.
  */
 /** Served through this domain rather than the provider's host, which does not resolve on some of the networks the office uses. */
 function attachmentList(id: string, entries: Array<Record<string, unknown>>) {
@@ -83,20 +83,14 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   if (guard) return guard
   const { id } = await params
   if (!(await mayReadSent(await resolveAccount(req), id))) return NextResponse.json({ ok: false, error: 'Not found' }, { status: 404 })
-  const apiKey = velaApiKey()
+  const archived = await fromArchive(id)
+  if (archived) return archived
 
-  if (id.startsWith('mbox-') || !apiKey) {
-    const archived = await fromArchive(id)
-    if (archived) return archived
-    return NextResponse.json({ ok: false, error: 'Not found' }, { status: 404 })
-  }
+  const apiKey = velaApiKey()
+  if (id.startsWith('mbox-') || !apiKey) return NextResponse.json({ ok: false, error: 'Not found' }, { status: 404 })
 
   const { data, error } = await velaEmails(apiKey, encodeURIComponent(id))
-  if (error) {
-    const archived = await fromArchive(id)
-    if (archived) return archived
-    return NextResponse.json({ ok: false, error: error.message }, { status: 502 })
-  }
+  if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 502 })
 
   const stored = await getSentAttachments(id).catch(() => [])
   const rawAttachments = stored.some(entry => entry.key)

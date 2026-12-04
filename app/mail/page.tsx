@@ -1702,6 +1702,9 @@ export default function DevMailPage() {
   const [refreshing, setRefreshing] = useState(false)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [detailCache, setDetailCache] = useState<Record<string, SentDetail>>({})
+  const [sentDetailFailed, setSentDetailFailed] = useState<ReadonlySet<string>>(() => new Set())
+  const sentDetailLoads = useRef<Set<string>>(new Set())
+  const sentDetailGaveUp = useRef<Set<string>>(new Set())
   const [showEmbedded, setShowEmbedded] = useState<Record<string, boolean>>({})
   const [inboundAttachments, setInboundAttachments] = useState<Record<string, DownloadAttachment[]>>({})
   const [attachmentsComplete, setAttachmentsComplete] = useState<Set<string>>(() => new Set())
@@ -2020,6 +2023,26 @@ export default function DevMailPage() {
   const draftTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
   const apiHeaders = useCallback((): Record<string, string> => ({ 'Content-Type': 'application/json' }), [])
+  const loadSentDetail = useCallback(
+    (id: string, retry = false) => {
+      if (sentDetailLoads.current.has(id) || (sentDetailGaveUp.current.has(id) && !retry)) return
+      sentDetailLoads.current.add(id)
+      fetch(`/api/mail/emails/${encodeURIComponent(id)}`, { headers: apiHeaders() })
+        .then(response => response.json())
+        .then(data => {
+          if (!data?.ok) throw new Error(String(data?.error ?? 'Not found'))
+          sentDetailGaveUp.current.delete(id)
+          setSentDetailFailed(current => (current.has(id) ? new Set([...current].filter(entry => entry !== id)) : current))
+          setDetailCache(cache => (cache[data.email.id] ? cache : { ...cache, [data.email.id]: data.email }))
+        })
+        .catch(() => {
+          sentDetailGaveUp.current.add(id)
+          setSentDetailFailed(current => (current.has(id) ? current : new Set(current).add(id)))
+        })
+        .finally(() => sentDetailLoads.current.delete(id))
+    },
+    [apiHeaders],
+  )
   const [mailboxes, setMailboxes] = useState<{ address: string; name: string }[]>([])
   const [mailboxAll, setMailboxAll] = useState(false)
 
@@ -3945,15 +3968,8 @@ export default function DevMailPage() {
       if (new Date(newestOwn.createdAt).getTime() <= new Date(entry.receivedAt).getTime()) continue
       if (!detailCache[newestOwn.id] && !wanted.includes(newestOwn.id)) wanted.push(newestOwn.id)
     }
-    for (const id of wanted.slice(0, 15)) {
-      fetch(`/api/mail/emails/${id}`, { headers: apiHeaders() })
-        .then(response => response.json())
-        .then(data => {
-          if (data.ok) setDetailCache(cache => (cache[data.email.id] ? cache : { ...cache, [data.email.id]: data.email }))
-        })
-        .catch(() => {})
-    }
-  }, [inboxEmails, threadSentMembers, detailCache, apiHeaders])
+    for (const id of wanted.slice(0, 15)) loadSentDetail(id)
+  }, [inboxEmails, threadSentMembers, detailCache, loadSentDetail])
 
   // Scan every link in the open conversation once it's selected.
   useEffect(() => {
@@ -4237,28 +4253,16 @@ export default function DevMailPage() {
 
   useEffect(() => {
     if (!selectedSent || detailCache[selectedSent.id]) return
-    fetch(`/api/mail/emails/${selectedSent.id}`, { headers: apiHeaders() })
-      .then(response => response.json())
-      .then(data => {
-        if (data.ok) setDetailCache(cache => ({ ...cache, [data.email.id]: data.email }))
-      })
-      .catch(() => {})
-  }, [selectedSent, detailCache, apiHeaders])
+    loadSentDetail(selectedSent.id, true)
+  }, [selectedSent, detailCache, loadSentDetail])
 
   // Pull bodies for the sent replies inside the selected conversation, so they render inline.
   useEffect(() => {
     if (!selectedInbound) return
-    const headers = apiHeaders()
     for (const sent of threadSentMembers(selectedInbound.id)) {
-      if (detailCache[sent.id]) continue
-      fetch(`/api/mail/emails/${sent.id}`, { headers })
-        .then(response => response.json())
-        .then(data => {
-          if (data.ok) setDetailCache(cache => ({ ...cache, [data.email.id]: data.email }))
-        })
-        .catch(() => {})
+      if (!detailCache[sent.id]) loadSentDetail(sent.id)
     }
-  }, [selectedInbound, threadSentMembers, detailCache, apiHeaders])
+  }, [selectedInbound, threadSentMembers, detailCache, loadSentDetail])
 
   // Imported archives keep HTML out of the database (in the bucket, or in the primary row of a
   // shared copy). The plain-text body shows at once; the HTML is fetched when the message opens.
@@ -7324,7 +7328,7 @@ export default function DevMailPage() {
 
   const renderSentBody = (sent: SentEmail) => {
     const detail = detailCache[sent.id]
-    if (!detail) return <div className={styles.threadPending}>Loading message…</div>
+    if (!detail) return <div className={styles.threadPending}>{sentDetailFailed.has(sent.id) ? 'This message could not be loaded.' : 'Loading message…'}</div>
     const quoteShown = quoteOpen.has(sent.id)
     if (hasMarkup(detail.html)) {
       const split = splitQuotedTail(detail.html)
@@ -7604,7 +7608,7 @@ export default function DevMailPage() {
           <div className={styles.threadMsgBody}>
             {layout === 'bubbles' ? (
               mine && !detail ? (
-                <div className={styles.threadPending}>Loading message…</div>
+                <div className={styles.threadPending}>{sentDetailFailed.has(item.sent.id) ? 'This message could not be loaded.' : 'Loading message…'}</div>
               ) : (
                 renderBubbleBody(mine ? detail?.html ?? null : item.inbound.html, mine ? detail?.text ?? null : item.inbound.text)
               )
@@ -8658,7 +8662,11 @@ export default function DevMailPage() {
           })()}
           <div className={styles.readerBody}>
             {!selectedDetail ? (
-              <BodySkeleton />
+              selectedSent && sentDetailFailed.has(selectedSent.id) ? (
+                <div className={styles.threadPending}>This message could not be loaded.</div>
+              ) : (
+                <BodySkeleton />
+              )
             ) : selectedDetail.html ? (
               <LoadingFrame key={selectedSent?.id} fill className={styles.readerFrame} sandbox="allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation" srcDoc={frameHtml(resolveInlineImages(selectedDetail.html, selectedDetail.inlineImages, window.location.origin), true, readerSpacing, resolvedTheme)} title="Email content" />
             ) : selectedDetail.text ? (
