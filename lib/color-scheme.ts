@@ -151,8 +151,38 @@ export function designsForDark(html: string): boolean {
   return /prefers-color-scheme\s*:\s*dark/i.test(html)
 }
 
-export function adaptiveEmail(html: string, base: SchemeBase = 'light'): string {
-  if (!html.trim() || /prefers-color-scheme/i.test(html)) return html
+const OWN_SCHEME_STYLE = String.raw`<style>:root\{color-scheme:light dark;supported-color-schemes:light dark\}@media \(prefers-color-scheme: (?:dark|light)\)\{[^<]*\}<\/style>`
+const OWN_SCHEME_META = /<meta name="(?:color-scheme|supported-color-schemes)" content="light dark">/gi
+const OWN_WRAPPER_START = /^\s*<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark">/i
+const ownSchemeBlocks = (html: string) => html.match(new RegExp(OWN_SCHEME_STYLE, 'gi'))?.length ?? 0
+
+/**
+ * A reply or forward carries the earlier message as it was sent: a whole document with its own
+ * scheme block. Left in place, that block made the new message look designed for dark already,
+ * so its own text was never adapted. This takes our wrappers and classes back out.
+ */
+export function unwrapAdaptive(html: string): string {
+  if (!ownSchemeBlocks(html)) return html
+  return html
+    .replace(new RegExp(OWN_SCHEME_STYLE, 'gi'), '')
+    .replace(OWN_SCHEME_META, '')
+    .replace(/<!doctype html>|<\/?html\b[^>]*>|<head>\s*(?:<meta charset="utf-8">\s*)?<\/head>|<\/?body\b[^>]*>/gi, '')
+    .replace(/\sclass\s*=\s*"([^"]*)"/gi, (_attribute, names: string) => {
+      const kept = names.split(/\s+/).filter(name => name && !/^nc-[dl]\d+$/.test(name))
+      return kept.length ? ` class="${kept.join(' ')}"` : ''
+    })
+}
+
+/** Our scheme block somewhere other than around the whole message: an adapted original inside a reply or forward. */
+export function nestsAdaptive(html: string): boolean {
+  const blocks = ownSchemeBlocks(html)
+  return blocks > 1 || (blocks === 1 && !OWN_WRAPPER_START.test(html))
+}
+
+export function adaptiveEmail(source: string, base: SchemeBase = 'light'): string {
+  const html = unwrapAdaptive(source)
+  if (!html.trim()) return html
+  if (/prefers-color-scheme/i.test(html)) return source
   const other = base === 'light' ? 'dark' : 'light'
   const rules = new Map<string, string>()
   const root: Frame = {

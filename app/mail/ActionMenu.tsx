@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import styles from './page.module.css'
+import { useOutsideClose } from './useOutsideClose'
 
 export type MenuAction = {
   key: string
@@ -43,22 +44,17 @@ export default function ActionMenu({
     setPlace({ top: rect.bottom + 6, right: Math.max(8, window.innerWidth - rect.right), host })
   }, [open])
 
+  useOutsideClose(open, () => setOpen(false), [wrapRef, menuRef])
   useEffect(() => {
     if (!open) return
-    const onPointer = (event: PointerEvent) => {
-      const target = event.target as Node
-      if (!wrapRef.current?.contains(target) && !menuRef.current?.contains(target)) setOpen(false)
-    }
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setOpen(false)
     }
     const onScroll = () => setOpen(false)
-    document.addEventListener('pointerdown', onPointer)
     document.addEventListener('keydown', onKey)
     window.addEventListener('resize', onScroll)
     document.addEventListener('scroll', onScroll, true)
     return () => {
-      document.removeEventListener('pointerdown', onPointer)
       document.removeEventListener('keydown', onKey)
       window.removeEventListener('resize', onScroll)
       document.removeEventListener('scroll', onScroll, true)

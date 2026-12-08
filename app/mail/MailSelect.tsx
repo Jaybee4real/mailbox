@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import styles from './page.module.css'
+import { useOutsideClose } from './useOutsideClose'
 
 function fixedFrame(anchor: HTMLElement): DOMRect {
   for (let node = anchor.parentElement; node && node !== document.body; node = node.parentElement) {
@@ -77,21 +78,17 @@ export default function MailSelect({
   const wrapRef = useRef<HTMLSpanElement>(null)
   const anchorRef = useRef<HTMLElement>(null)
 
+  useOutsideClose(open, () => setOpen(false), [wrapRef])
   useEffect(() => {
     if (!open) return
-    const onDown = (event: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) setOpen(false)
-    }
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.stopPropagation()
         setOpen(false)
       }
     }
-    document.addEventListener('mousedown', onDown)
     document.addEventListener('keydown', onKey)
     return () => {
-      document.removeEventListener('mousedown', onDown)
       document.removeEventListener('keydown', onKey)
     }
   }, [open])

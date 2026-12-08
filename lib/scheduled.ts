@@ -36,6 +36,7 @@ export type ScheduledRow = {
   createdAt: string
   lastError: string | null
   delayed: boolean | null
+  inReplyTo: string | null
 }
 
 const parse = (value: unknown): ScheduledSend | null => {
@@ -73,6 +74,7 @@ export async function listScheduled(owner: string | null): Promise<ScheduledRow[
       createdAt: String(row.created_at),
       lastError: row.last_error == null ? null : String(row.last_error),
       delayed: typeof send?.delayed === 'boolean' ? send.delayed : null,
+      inReplyTo: send?.inReplyTo ?? null,
     }
   })
 }

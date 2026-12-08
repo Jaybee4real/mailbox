@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { adaptiveEmail, designsForDark, pinColorScheme } from './color-scheme.ts'
+import { adaptiveEmail, designsForDark, nestsAdaptive, pinColorScheme, unwrapAdaptive } from './color-scheme.ts'
 
 const ruleFor = (html: string, element: RegExp) => {
   const name = html.match(element)?.[1]
@@ -49,3 +49,14 @@ assert.equal(pinColorScheme(queries, true), '<style>@media (min-width:0px){a{}} 
 assert.equal(pinColorScheme(queries, false), '<style>@media (max-width:0px){a{}} @media screen and (min-width:0px){b{}}</style><source media="(max-width:0px)">')
 
 console.log('color-scheme: ok')
+
+const original = adaptiveEmail('<div style="color:#030712"><p style="color:#030712">Earlier</p></div>')
+const forwarded = `<div style="color:#030712"><p style="color:#030712">Hello there</p></div><div>---------- Forwarded message ----------</div>${original}`
+assert.ok(nestsAdaptive(forwarded), 'an adapted original inside a forward is found')
+assert.ok(!nestsAdaptive(original), 'a message adapted once, around the whole of it, is left as it is')
+const unwrapped = unwrapAdaptive(forwarded)
+assert.ok(!/prefers-color-scheme|<html|<body|nc-d\d/.test(unwrapped), 'our wrapper and classes come back out')
+const resent = adaptiveEmail(forwarded)
+assert.equal((resent.match(/@media \(prefers-color-scheme: dark\)/g) ?? []).length, 1, 'one scheme block for the whole message')
+assert.match(resent, /<p class="nc-d\d+" style="color:#030712">Hello there<\/p>/, 'the new text is adapted too')
+assert.ok(!nestsAdaptive(resent))

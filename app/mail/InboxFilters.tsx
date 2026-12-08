@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import styles from './page.module.css'
 import MailSelect from './MailSelect'
+import { useOutsideClose } from './useOutsideClose'
 import { INBOX_FILTER_KINDS, LIST_SHOWS, normalizeInboxFilters, type InboxFilter, type InboxFilterKind, type ListShow } from '@/lib/inbox-filters'
 
 const FILTER_ICON = (
@@ -47,41 +48,38 @@ function AddRule({ advanced, onAdd }: { advanced: boolean; onAdd: (rule: InboxFi
   )
 }
 
-export default function InboxFilters({
-  filters,
-  counts,
-  showing,
-  onShowingChange,
-  onFiltersChange,
-  show,
-  onShowChange,
-}: {
+type InboxRules = {
   filters: InboxFilter[]
   counts: { total: number; unread: number } | null
   showing: boolean
   onShowingChange: (showing: boolean) => void
   onFiltersChange: (filters: InboxFilter[]) => void
+}
+
+const NO_RULES: InboxRules = { filters: [], counts: null, showing: false, onShowingChange: () => {}, onFiltersChange: () => {} }
+
+export default function InboxFilters({
+  rules,
+  show,
+  onShowChange,
+}: {
+  rules?: InboxRules
   show: ListShow
   onShowChange: (show: ListShow) => void
 }) {
+  const { filters, counts, showing, onShowingChange, onFiltersChange } = rules ?? NO_RULES
   const [open, setOpen] = useState(false)
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const wrapRef = useRef<HTMLDivElement>(null)
 
+  useOutsideClose(open, () => setOpen(false), [wrapRef], '[role="listbox"]')
   useEffect(() => {
     if (!open) return
-    const onPointer = (event: PointerEvent) => {
-      const target = event.target as HTMLElement
-      if (wrapRef.current?.contains(target) || target.closest('[role="listbox"]')) return
-      setOpen(false)
-    }
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setOpen(false)
     }
-    document.addEventListener('pointerdown', onPointer)
     document.addEventListener('keydown', onKey)
     return () => {
-      document.removeEventListener('pointerdown', onPointer)
       document.removeEventListener('keydown', onKey)
     }
   }, [open])
@@ -114,9 +112,11 @@ export default function InboxFilters({
     </div>
   )
 
-  const summary = total
-    ? `${total.toLocaleString()} filtered out of your Inbox${unread ? `, ${unread.toLocaleString()} unread` : ''}`
-    : 'Filtered out of your Inbox'
+  const summary = !rules
+    ? `Show: ${showLabel}`
+    : total
+      ? `${total.toLocaleString()} filtered out of your Inbox${unread ? `, ${unread.toLocaleString()} unread` : ''}`
+      : 'Filtered out of your Inbox'
 
   return (
     <div className={styles.filterWrap} ref={wrapRef}>
@@ -129,7 +129,7 @@ export default function InboxFilters({
         title={summary}
       >
         {FILTER_ICON}
-        <span className={styles.filterChipLabel}>{show === 'all' ? 'Filtered' : showLabel}</span>
+        <span className={styles.filterChipLabel}>{show !== 'all' ? showLabel : rules ? 'Filtered' : 'Filter'}</span>
         {total > 0 && (
           <span className={styles.filterChipCount}>
             {total.toLocaleString()}
@@ -138,7 +138,7 @@ export default function InboxFilters({
         )}
       </button>
       {open && (
-        <div className={styles.filterMenu} role="dialog" aria-label="Filtered out of your Inbox">
+        <div className={styles.filterMenu} role="dialog" aria-label={rules ? 'Filtered out of your Inbox' : 'Filter'}>
           <div className={styles.filterMenuHead}>
             <span>Show</span>
           </div>
@@ -156,6 +156,8 @@ export default function InboxFilters({
               </button>
             ))}
           </div>
+          {rules && (
+          <>
           <div className={styles.filterMenuHead}>
             <span>Filtered out of your Inbox</span>
             <span className={styles.filterMenuHint}>Matching mail skips the Inbox and never notifies. Nothing is deleted.</span>
@@ -206,6 +208,8 @@ export default function InboxFilters({
               </div>
               <AddRule advanced onAdd={addRule} />
             </div>
+          )}
+          </>
           )}
         </div>
       )}

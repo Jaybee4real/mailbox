@@ -16,7 +16,7 @@ export async function GET(req: Request) {
   const folder: ThreadFolder = (['inbox', 'archive', 'trash', 'starred', 'snoozed', 'spam', 'filtered', 'priority'] as const).find(f => f === folderParam) ?? 'inbox'
   const limit = Math.min(Number(url.searchParams.get('limit') ?? 500) || 500, 1000)
   const filters = folder === 'inbox' || folder === 'filtered' ? await inboxFiltersFor(account.email || 'local@dev') : []
-  const show = folder === 'inbox' || folder === 'filtered' ? readListShow(url.searchParams.get('show')) : 'all'
+  const show = readListShow(url.searchParams.get('show'))
   const page = await listThreads(scopeFor(account, url.searchParams.get('mailbox')), folder, limit, url.searchParams.get('cursor'), filters, show)
   return NextResponse.json({ ok: true, threads: page.rows, nextCursor: page.nextCursor })
 }

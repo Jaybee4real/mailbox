@@ -18,6 +18,7 @@ import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table
 import { safeHref } from '@/lib/email-html'
 import styles from './page.module.css'
 import { TAB_TEXT, tabPress } from './tabKey'
+import { useOutsideClose } from './useOutsideClose'
 import { WRITING_DEFAULTS, type WritingSettings } from './writing/settings'
 import { WritingAssist, nextField } from './writing/assist'
 import { fillTemplate, type MailTemplate, type TemplateContext } from './writing/templates'
@@ -620,18 +621,14 @@ function Toolbar({
   const defaultSize = (baseFont?.size || '15px').replace('px', '')
   const defaultSpacing = String(lineSpacingOf(baseFont))
 
+  useOutsideClose(Boolean(pop), () => setPop(null), [popRef])
   useEffect(() => {
     if (!pop) return
-    const onDown = (event: MouseEvent) => {
-      if (!popRef.current?.contains(event.target as Node)) setPop(null)
-    }
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setPop(null)
     }
-    document.addEventListener('mousedown', onDown)
     document.addEventListener('keydown', onKey)
     return () => {
-      document.removeEventListener('mousedown', onDown)
       document.removeEventListener('keydown', onKey)
     }
   }, [pop])

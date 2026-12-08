@@ -15,7 +15,7 @@ import { InstallGuide } from './InstallGuide'
 import RichEditor from './RichEditor'
 import type { Editor } from '@tiptap/react'
 import { inlineEmailStyles, htmlToPlainText, dropUnreachableImages, keepBlankLines, keepSpaces, outlookSafeImages, stripOwnPixel, healGooglePrivateImages } from '@/lib/email-html'
-import { designsForDark, pinColorScheme } from '@/lib/color-scheme'
+import { adaptiveEmail, designsForDark, nestsAdaptive, pinColorScheme } from '@/lib/color-scheme'
 import { BUILTIN_FONTS, DEFAULT_LINE_SPACING, EMPTY_FONT, FONT_SIZES, LINE_SPACINGS, fontFaceCss, fontStack, lineSpacingOf, type BaseFont, type CustomFont, paragraphGap } from '@/lib/fonts'
 import MailSelect, { GLYPH } from './MailSelect'
 import { handleComposeTab } from './tabKey'
@@ -58,6 +58,7 @@ const MAILBOX_GLYPH: Record<'all' | 'vela' | 'hosting' | 'person', React.ReactNo
   ),
 }
 import InboxFilters from './InboxFilters'
+import { useOutsideClose } from './useOutsideClose'
 import qrcode from 'qrcode-generator'
 import Ticker, { TICKER_SPOTS, tickerDefault, tickerSettingsFrom, type TickerSettings, type TickerSpot } from './Ticker'
 import { splitQuotedTail, splitQuotedText } from './quoted'
@@ -124,6 +125,9 @@ const LIST_W_MIN = 280
 const LIST_W_MAX = 720
 const LIST_W_DEFAULT = 400
 const LIST_EASE_MS = 460
+const LS_COMPOSE_SIZE_KEY = LS('compose_size')
+const COMPOSE_MIN_W = 480
+const COMPOSE_MIN_H = 380
 const LS_LAYOUT_KEY = LS('layout')
 const ROLE_OPTIONS = [
   { value: 'member', label: 'Member' },
@@ -384,6 +388,9 @@ const CONTACT_BOOK_STALE_MS = 10 * 60_000
 const CONTACT_SUGGESTION_COUNT = 8
 const MAX_OPEN_COMPOSE = 2
 
+const replySubject = (subject: string, prefix?: boolean) => (!prefix || /^\s*re:/i.test(subject) ? subject : `Re: ${subject}`)
+const forwardSubject = (subject: string, prefix?: boolean) => (!prefix || /^\s*fwd?:/i.test(subject) ? subject : `Fwd: ${subject}`)
+
 const composeHasRoom = () => typeof window !== 'undefined' && window.innerWidth >= DOCKED_COMPOSE_W * 2
 
 type InlinePart = { filename: string; key: string; size: number; contentType?: string; contentId: string }
@@ -487,6 +494,7 @@ type MailSettings = {
   uiScale: number
   mobile: string
   replyAllDefault: boolean
+  subjectPrefixes?: boolean
   replyStyle: 'panel' | 'mini'
   /** Whether a message in a conversation folds away, or stays open so the thread reads straight through. */
   threadMessages?: 'collapsible' | 'open'
@@ -1226,7 +1234,8 @@ function ownLinkTargets(html: string): string {
 }
 
 // When allowRemote is false the CSP blocks remote fetches so tracking pixels never load.
-function frameHtml(html: string, allowRemote: boolean, spacing = DEFAULT_LINE_SPACING, theme: ThemeBase = 'light'): string {
+function frameHtml(source: string, allowRemote: boolean, spacing = DEFAULT_LINE_SPACING, theme: ThemeBase = 'light'): string {
+  const html = nestsAdaptive(source) ? adaptiveEmail(source) : source
   const dark = theme === 'dark'
   const csp = allowRemote
     ? `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src * data:; style-src 'unsafe-inline' *; font-src * data:; media-src * data:">`
@@ -1507,6 +1516,15 @@ function ChipField({
         <input
           value={text}
           placeholder={chips.length ? '' : placeholder}
+          name="vela-recipient-search"
+          autoComplete="off"
+          autoCorrect="off"
+          autoCapitalize="off"
+          spellCheck={false}
+          data-1p-ignore
+          data-lpignore="true"
+          data-bwignore
+          data-form-type="other"
           onChange={event => onType(event.target.value)}
           onKeyDown={event => {
             if (suggestions.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
@@ -1707,9 +1725,11 @@ export default function DevMailPage() {
 
   const [folder, setFolder] = useState<Folder>('inbox')
   const [showFiltered, setShowFiltered] = useState(false)
-  // The filter menu's Show choice. It narrows the Inbox (and Filtered) on the server, so it
-  // covers the whole mailbox rather than only the conversations already loaded.
-  const [listShow, setListShow] = useState<ListShow>('all')
+  // The filter menu's Show choice, kept per folder. In the inbound folders it narrows the list
+  // on the server, so it covers the whole mailbox rather than only what is already loaded.
+  const [listShowByFolder, setListShowByFolder] = useState<Partial<Record<Folder, ListShow>>>({})
+  const listShow = listShowByFolder[folder] ?? 'all'
+  const setListShow = useCallback((show: ListShow) => setListShowByFolder(current => ({ ...current, [folder]: show })), [folder])
   const showFilteredRef = useRef(false)
   useEffect(() => { showFilteredRef.current = showFiltered }, [showFiltered])
   const [search, setSearch] = useState('')
@@ -1784,6 +1804,47 @@ export default function DevMailPage() {
       if (saved >= LIST_W_MIN && saved <= LIST_W_MAX) setListWidth(saved)
       const savedIdle = Number(localStorage.getItem(LS_LIST_IDLE_W_KEY))
       if (savedIdle >= LIST_W_MIN && savedIdle <= LIST_W_MAX) setIdleListWidth(savedIdle)
+    } catch {}
+  }, [])
+  const [composeSize, setComposeSize] = useState<{ width: number; height: number } | null>(null)
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(LS_COMPOSE_SIZE_KEY) ?? 'null')
+      if (saved?.width >= COMPOSE_MIN_W && saved?.height >= COMPOSE_MIN_H) setComposeSize({ width: saved.width, height: saved.height })
+    } catch {}
+  }, [])
+  const startComposeResize = useCallback((event: React.PointerEvent<HTMLDivElement>, edges: { left: boolean; top: boolean }) => {
+    const panel = event.currentTarget.parentElement
+    if (!panel) return
+    event.preventDefault()
+    const handle = event.currentTarget
+    handle.setPointerCapture(event.pointerId)
+    const rect = panel.getBoundingClientRect()
+    const scale = rect.width / panel.offsetWidth || 1
+    let size = { width: Math.round(panel.offsetWidth), height: Math.round(panel.offsetHeight) }
+    const move = (moveEvent: PointerEvent) => {
+      size = {
+        width: edges.left ? Math.max(COMPOSE_MIN_W, Math.round((rect.right - moveEvent.clientX) / scale)) : size.width,
+        height: edges.top ? Math.max(COMPOSE_MIN_H, Math.round((rect.bottom - moveEvent.clientY) / scale)) : size.height,
+      }
+      setComposeSize(size)
+    }
+    const stop = () => {
+      handle.removeEventListener('pointermove', move)
+      handle.removeEventListener('pointerup', stop)
+      handle.removeEventListener('pointercancel', stop)
+      try {
+        localStorage.setItem(LS_COMPOSE_SIZE_KEY, JSON.stringify(size))
+      } catch {}
+    }
+    handle.addEventListener('pointermove', move)
+    handle.addEventListener('pointerup', stop)
+    handle.addEventListener('pointercancel', stop)
+  }, [])
+  const resetComposeSize = useCallback(() => {
+    setComposeSize(null)
+    try {
+      localStorage.removeItem(LS_COMPOSE_SIZE_KEY)
     } catch {}
   }, [])
   const listPaneRef = useRef<HTMLElement | null>(null)
@@ -2186,7 +2247,7 @@ export default function DevMailPage() {
   const THREAD_PAGE = 500
   // The key carries the mailbox as well as the folder: switching tabs has to refetch, and
   // the guard would otherwise treat the other mailbox's list as already loaded.
-  const threadShow: ListShow = threadFolder === 'inbox' || threadFolder === 'filtered' ? listShow : 'all'
+  const threadShow: ListShow = folder === 'sent' || folder === 'scheduled' || folder === 'drafts' ? 'all' : listShow
   const threadKey = `${mailboxQuery}|${threadFolder}|${threadShow}`
   const threads = threadLists[threadKey]?.rows ?? NO_THREADS
   const threadsCursor = threadLists[threadKey]?.cursor ?? null
@@ -2689,7 +2750,7 @@ export default function DevMailPage() {
       const response = await fetch(`/api/mail/scheduled${mailboxQuery}`, { headers: apiHeaders() })
       const data = await response.json()
       if (!data.ok) return
-      type Waiting = { id: string; subject: string; to: string[]; sendAfter: string; createdAt: string; owner: string; delayed: boolean | null }
+      type Waiting = { id: string; subject: string; to: string[]; sendAfter: string; createdAt: string; owner: string; delayed: boolean | null; inReplyTo: string | null }
       setQueuedSends(
         (data.scheduled as Waiting[]).map(entry => ({
           delayed: entry.delayed ?? Date.parse(entry.sendAfter) - Date.parse(entry.createdAt) <= LONGEST_DELAY_MS,
@@ -2707,6 +2768,7 @@ export default function DevMailPage() {
           openCount: 0,
           openedAt: null,
           owner: entry.owner,
+          inReplyTo: entry.inReplyTo,
         })),
       )
     } catch {}
@@ -3094,6 +3156,10 @@ export default function DevMailPage() {
   }, [])
 
   const [snoozeMenuOpen, setSnoozeMenuOpen] = useState(false)
+  const snoozeWrapRef = useRef<HTMLSpanElement>(null)
+  const labelWrapRef = useRef<HTMLSpanElement>(null)
+  useOutsideClose(snoozeMenuOpen, () => setSnoozeMenuOpen(false), [snoozeWrapRef])
+  useOutsideClose(labelMenuOpen, () => setLabelMenuOpen(false), [labelWrapRef])
   const applySnooze = useCallback(
     (threadId: string | null, until: Date | null) => {
       if (!threadId) return
@@ -3797,6 +3863,7 @@ export default function DevMailPage() {
   const folderConversationTotal = useMemo(() => {
     const tally = serverCounts?.conversations
     if (!tally || search.trim()) return null
+    if (folder !== 'inbox' && listShow !== 'all') return null
     if (folder === 'archived') return tally.archived
     if (folder === 'trash') return tally.trashed
     if (folder === 'starred') return tally.starred
@@ -4083,12 +4150,31 @@ export default function DevMailPage() {
     if (urls.length) scanLinksRef.current(Array.from(new Set(urls)))
   }, [selectedId, inboxEmails, threadMembers])
 
+  const pendingConversation = useCallback(
+    (entry: SentEmail, pool: SentEmail[]): string | undefined => {
+      const bareRef = (value: string | null | undefined) => (value ?? '').replace(/[<>]/g, '').trim().toLowerCase()
+      const ref = bareRef(entry.inReplyTo)
+      if (!ref) return undefined
+      const refs = new Set([ref, sesLocalPart(ref).toLowerCase()])
+      const known = pool.filter(other => other.conversation)
+      const answered = known.find(other => refs.has(other.id.toLowerCase()) || refs.has((other.providerId ?? '').toLowerCase()))
+      if (answered) return answered.conversation
+      const sibling = known.find(other => bareRef(other.inReplyTo) === ref)
+      if (sibling) return sibling.conversation
+      const inbound = inboxEmails.find(message => message.id.toLowerCase() === ref || bareRef(headerValue(message, 'message-id')) === ref)
+      if (!inbound) return undefined
+      const threadRefs = new Set(threadMembers(inbound.id).flatMap(member => [member.id.toLowerCase(), bareRef(headerValue(member, 'message-id'))]))
+      return known.find(other => threadRefs.has(bareRef(other.inReplyTo)))?.conversation
+    },
+    [inboxEmails, threadMembers],
+  )
+
   /** The folders backed by the paged inbound list, as opposed to ones loaded whole. */
   const isInboundFolder =
     folder === 'inbox' || folder === 'starred' || folder === 'snoozed' || folder === 'archived' ||
     folder === 'spam' || folder === 'trash'
 
-  const listItems = useMemo(() => {
+  const folderItems = useMemo(() => {
     const sentToItem = (entry: SentEmail) => ({
       id: entry.id,
       kind: 'sent' as const,
@@ -4107,6 +4193,7 @@ export default function DevMailPage() {
       starred: entry.starred,
       hasAttachment: (entry.attachmentCount ?? 0) > 0,
       chip: (folder === 'scheduled' ? 'scheduled' : entry.delayed ? 'sending' : entry.isAuto ? 'automated' : null) as string | null,
+      sendsAt: entry.delayed && entry.scheduledAt ? Date.parse(entry.scheduledAt) : null,
       threadCount: 1,
       latestAt: new Date(entry.createdAt).getTime(),
       labels: entry.labels ?? [],
@@ -4239,7 +4326,7 @@ export default function DevMailPage() {
           time: formatRelative(entry.savedAt, now),
           unread: false,
           starred: false,
-          hasAttachment: false,
+          hasAttachment: (entry.data.attachments?.length ?? 0) > 0,
           chip: 'draft' as string | null,
           threadCount: 1,
           latestAt: 0,
@@ -4254,7 +4341,7 @@ export default function DevMailPage() {
     if (folder !== 'sent') return shown.map(entry => sentToItem(entry))
     const conversations = new Map<string, SentEmail[]>()
     for (const entry of shown) {
-      const key = entry.conversation ?? entry.id
+      const key = entry.conversation ?? (entry.delayed ? pendingConversation(entry, shown) : undefined) ?? entry.id
       conversations.set(key, [...(conversations.get(key) ?? []), entry])
     }
     return [...conversations.values()].map(members => {
@@ -4264,11 +4351,15 @@ export default function DevMailPage() {
         unread: members.some(entry => entry.unread),
         starred: members.some(entry => entry.starred),
         hasAttachment: members.some(entry => (entry.attachmentCount ?? 0) > 0),
-        threadCount: Math.max(members.length, ...members.map(entry => entry.conversationCount ?? 1)),
+        threadCount: Math.max(members.length, ...members.map(entry => entry.conversationCount ?? 1)) + (members.some(entry => entry.conversation) ? members.filter(entry => !entry.conversation).length : 0),
         labels: [...new Set(members.flatMap(entry => entry.labels ?? []))],
       }
     })
-  }, [folder, isInboundFolder, inboxEmails, drafts, mailboxAll, mailbox, mailboxes, scheduledEmails, deliveredEmails, sentSearchResults, matches, matchesInbound, matchesSent, inboxFolderPredicate, threadKeys, now, hideForwarded, threadSentMembers, detailCache, threads, search, inboxFilters, showFiltered, listShow, priorityIds, selectedId])
+  }, [folder, isInboundFolder, inboxEmails, drafts, mailboxAll, mailbox, mailboxes, scheduledEmails, deliveredEmails, sentSearchResults, matches, matchesInbound, matchesSent, inboxFolderPredicate, threadKeys, now, hideForwarded, threadSentMembers, detailCache, threads, search, inboxFilters, showFiltered, listShow, priorityIds, selectedId, pendingConversation])
+  const listItems = useMemo(
+    () => (folder === 'inbox' || listShow === 'all' ? folderItems : folderItems.filter(item => (listShow === 'unread' ? item.unread : item.hasAttachment))),
+    [folderItems, folder, listShow],
+  )
 
   const listSettling = searching || sentSearching || ((mailboxLoading || !threadsResolved) && listItems.length === 0)
   const listRefreshing = !listSettling && (mailboxStale || mailboxLoading || !threadsResolved)
@@ -5927,7 +6018,7 @@ export default function DevMailPage() {
   const replyTo = (entry: InboundEmail) => {
     openCompose({
       to: replyFor(entry, ownAddresses(entry)),
-      subject: entry.subject.startsWith('Re:') ? entry.subject : `Re: ${entry.subject}`,
+      subject: replySubject(entry.subject, settings.subjectPrefixes),
       quoteHtml: quoteBlock(entry.from, entry.receivedAt, entry.html, entry.text),
       useSignature: true,
       inReplyTo: headerValue(entry, 'message-id') || entry.id,
@@ -5946,7 +6037,7 @@ export default function DevMailPage() {
     openCompose({
       to,
       cc,
-      subject: latest.subject.startsWith('Re:') ? latest.subject : `Re: ${latest.subject}`,
+      subject: replySubject(latest.subject, settings.subjectPrefixes),
       quoteHtml: quoteBlock(latest.from, latest.receivedAt, latest.html, latest.text),
       useSignature: true,
       inReplyTo: headerValue(latest, 'message-id') || latest.id,
@@ -5989,7 +6080,7 @@ export default function DevMailPage() {
         to: replyToList,
         cc: replyCc,
         bcc: replyBcc,
-        subject: forwardSubject(target.subject),
+        subject: forwardSubject(target.subject, settings.subjectPrefixes),
         markdown: quickReply,
         bodyHtml: richReply(),
         htmlSource: replyHtml,
@@ -6014,7 +6105,7 @@ export default function DevMailPage() {
           : fallback,
       cc: replyRecipsEdited || replyCc.length ? replyCc : everyone.cc,
       bcc: replyBcc,
-      subject: target.subject.startsWith('Re:') ? target.subject : `Re: ${target.subject}`,
+      subject: replySubject(target.subject, settings.subjectPrefixes),
       markdown: quickReply,
       bodyHtml: richReply(),
       htmlSource: replyHtml,
@@ -6154,7 +6245,7 @@ export default function DevMailPage() {
     openCompose({
       to,
       cc,
-      subject: sent.subject.startsWith('Re:') ? sent.subject : `Re: ${sent.subject}`,
+      subject: replySubject(sent.subject, settings.subjectPrefixes),
       quoteHtml: quoteBlock(sent.from, sent.createdAt, detail?.html ?? null, detail?.text ?? null),
       useSignature: true,
       inReplyTo: sent.id,
@@ -6286,7 +6377,6 @@ export default function DevMailPage() {
     return `<div class="gmail_quote_container">${blocks}</div>`
   }
 
-  const forwardSubject = (subject: string) => (/^\s*fwd?:/i.test(subject) ? subject : `Fwd: ${subject}`)
 
   const forwardWithHistory = (source: ForwardSource, earlier: ForwardSource[]): string => {
     const carriesHistory = source.html?.trim()
@@ -6297,7 +6387,7 @@ export default function DevMailPage() {
 
   const forwardEmail = (source: ForwardSource, earlier: ForwardSource[] = [], inReplyTo?: string) => {
     openCompose({
-      subject: forwardSubject(source.subject),
+      subject: forwardSubject(source.subject, settings.subjectPrefixes),
       quoteHtml: forwardWithHistory(source, earlier),
       quoteImages: { ...Object.assign({}, ...earlier.map(entry => entry.images ?? {})), ...(source.images ?? {}) },
       inReplyTo,
@@ -6311,7 +6401,7 @@ export default function DevMailPage() {
     if (!sources.length) return
     const latest = sources[sources.length - 1]
     openCompose({
-      subject: forwardSubject(latest.subject),
+      subject: forwardSubject(latest.subject, settings.subjectPrefixes),
       quoteHtml: sources.map(source => forwardQuote(source, '', true)).join('<br>'),
       quoteImages: Object.assign({}, ...sources.map(entry => entry.images ?? {})),
       inReplyTo,
@@ -7976,7 +8066,7 @@ export default function DevMailPage() {
     openCompose({
       to,
       cc,
-      subject: message.subject.startsWith('Re:') ? message.subject : `Re: ${message.subject}`,
+      subject: replySubject(message.subject, settings.subjectPrefixes),
       quoteHtml: quoteBlock(message.from, message.receivedAt, message.html, message.text),
       useSignature: true,
       inReplyTo: headerValue(message, 'message-id') || message.id,
@@ -8383,7 +8473,7 @@ export default function DevMailPage() {
               {ICONS.forward} Forward
             </button>
             <span className={styles.actionSpacer} />
-            <span className={styles.labelWrap}>
+            <span className={styles.labelWrap} ref={labelWrapRef}>
               <button
                 className={`${styles.iconBtn} ${labelMenuOpen ? styles.iconBtnOn : ''}`}
                 title="Label"
@@ -8431,7 +8521,7 @@ export default function DevMailPage() {
               const wakesAt = inbound.snoozedUntil ? Date.parse(inbound.snoozedUntil) : 0
               const asleep = wakesAt > Date.now()
               return (
-              <span className={styles.snoozeWrap}>
+              <span className={styles.snoozeWrap} ref={snoozeWrapRef}>
                 <button
                   className={`${styles.iconBtn} ${snoozeMenuOpen ? styles.iconBtnOn : ''}`}
                   title={
@@ -9188,7 +9278,7 @@ export default function DevMailPage() {
                   {ICONS.forward} Forward
                 </button>
                 <span className={styles.actionSpacer} />
-                <span className={styles.labelWrap}>
+                <span className={styles.labelWrap} ref={labelWrapRef}>
                   <button
                     className={`${styles.iconBtn} ${labelMenuOpen ? styles.iconBtnOn : ''}`}
                     title="Label"
@@ -9232,7 +9322,7 @@ export default function DevMailPage() {
                     {selectedSent.archived ? ICONS.restore : ICONS.archive}
                   </button>
                 )}
-                <span className={styles.snoozeWrap}>
+                <span className={styles.snoozeWrap} ref={snoozeWrapRef}>
                   <button
                     className={`${styles.iconBtn} ${snoozeMenuOpen ? styles.iconBtnOn : ''}`}
                     title={
@@ -9465,6 +9555,7 @@ export default function DevMailPage() {
         ['--mail-lead' as string]: String(readerSpacing),
         ['--list-chosen' as string]: `${listWidth}px`,
         ...(idleListWidth ? { ['--list-idle' as string]: `${idleListWidth}px` } : {}),
+        ...(composeSize ? { ['--compose-w' as string]: `${composeSize.width}px`, ['--compose-h' as string]: `${composeSize.height}px` } : {}),
       } as React.CSSProperties}
     >
       {actingAs && (
@@ -9863,17 +9954,15 @@ export default function DevMailPage() {
               </>
             )}
           </span>
-          {folder === 'inbox' && (
-            <InboxFilters
-              filters={inboxFilters}
-              counts={serverCounts?.filtered ?? null}
-              showing={showFiltered}
-              onShowingChange={setShowFiltered}
-              onFiltersChange={changeInboxFilters}
-              show={listShow}
-              onShowChange={setListShow}
-            />
-          )}
+          <InboxFilters
+            rules={
+              folder === 'inbox'
+                ? { filters: inboxFilters, counts: serverCounts?.filtered ?? null, showing: showFiltered, onShowingChange: setShowFiltered, onFiltersChange: changeInboxFilters }
+                : undefined
+            }
+            show={listShow}
+            onShowChange={setListShow}
+          />
           <button
             className={`${styles.refreshBtn} ${refreshing ? styles.spinning : ''}`}
             onClick={refreshAll}
@@ -10295,7 +10384,9 @@ export default function DevMailPage() {
                                   : ''
                       }`}
                     >
-                      {item.chip}
+                      {item.chip === 'sending' && 'sendsAt' in item && item.sendsAt && item.sendsAt > now
+                        ? `sending in ${formatCountdown(item.sendsAt - now)}`
+                        : item.chip}
                     </span>
                   )}
                   {item.chip === 'sending' && (
@@ -10524,6 +10615,13 @@ export default function DevMailPage() {
             aria-label="Compose email"
             data-composing
           >
+            {!composeMinimised && !composeExpanded && !composeFull && (
+              <>
+                <div className={`${styles.composeGrip} ${styles.composeGripLeft}`} aria-hidden onPointerDown={event => startComposeResize(event, { left: true, top: false })} onDoubleClick={resetComposeSize} />
+                <div className={`${styles.composeGrip} ${styles.composeGripTop}`} aria-hidden onPointerDown={event => startComposeResize(event, { left: false, top: true })} onDoubleClick={resetComposeSize} />
+                <div className={`${styles.composeGrip} ${styles.composeGripCorner}`} aria-hidden onPointerDown={event => startComposeResize(event, { left: true, top: true })} onDoubleClick={resetComposeSize} />
+              </>
+            )}
             <div
               className={styles.composeHead}
               onClick={composeMinimised ? () => setComposeMinimised(false) : undefined}
@@ -11850,6 +11948,14 @@ export default function DevMailPage() {
                 onChange={event => setMailSettings(current => ({ ...current, replyAllDefault: event.target.checked }))}
               />
               <span>Reply to everyone in the conversation by default. With this off, a reply goes to the sender and a separate Reply all sits beside it.</span>
+            </label>
+            <label className={styles.settingsToggle}>
+              <input
+                type="checkbox"
+                checked={Boolean(settings.subjectPrefixes)}
+                onChange={event => setMailSettings(current => ({ ...current, subjectPrefixes: event.target.checked }))}
+              />
+              <span>Start the subject of a reply with &ldquo;Re:&rdquo; and of a forward with &ldquo;Fwd:&rdquo;. With this off, the subject stays as it was.</span>
             </label>
             <label className={styles.settingsToggle}>
               <input
