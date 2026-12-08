@@ -116,6 +116,7 @@ function writePending(key: string, value: object | null): void {
 const LS_THEME_KEY = LS('theme')
 const LS_RAIL_KEY = LS('rail_collapsed')
 const LS_LIST_W_KEY = LS('list_width')
+const LS_LIST_IDLE_W_KEY = LS('list_width_idle')
 const LS_SCALE_KEY = LS('ui_scale')
 const SCALE_MIN = 80
 const SCALE_MAX = 140
@@ -1774,37 +1775,43 @@ export default function DevMailPage() {
     } catch {}
   }, [])
   const [listWidth, setListWidth] = useState(LIST_W_DEFAULT)
+  const [idleListWidth, setIdleListWidth] = useState<number | null>(null)
   useEffect(() => {
     try {
       const saved = Number(localStorage.getItem(LS_LIST_W_KEY))
       if (saved >= LIST_W_MIN && saved <= LIST_W_MAX) setListWidth(saved)
+      const savedIdle = Number(localStorage.getItem(LS_LIST_IDLE_W_KEY))
+      if (savedIdle >= LIST_W_MIN && savedIdle <= LIST_W_MAX) setIdleListWidth(savedIdle)
     } catch {}
   }, [])
   const listPaneRef = useRef<HTMLElement | null>(null)
+  const listWidened = () => Boolean(listPaneRef.current?.closest(`.${styles.appListWide}`)) && window.matchMedia('(min-width: 1280px)').matches
   const startListResize = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     const pane = listPaneRef.current
     if (!pane) return
     event.preventDefault()
     const handle = event.currentTarget
     handle.setPointerCapture(event.pointerId)
-    const left = pane.getBoundingClientRect().left
-    let width = listWidth
+    const rect = pane.getBoundingClientRect()
+    const idle = listWidened()
+    const setWidth = idle ? setIdleListWidth : setListWidth
+    let width = Math.round(rect.width)
     const move = (moveEvent: PointerEvent) => {
-      width = Math.min(LIST_W_MAX, Math.max(LIST_W_MIN, Math.round(moveEvent.clientX - left)))
-      setListWidth(width)
+      width = Math.min(LIST_W_MAX, Math.max(LIST_W_MIN, Math.round(moveEvent.clientX - rect.left)))
+      setWidth(width)
     }
     const stop = () => {
       handle.removeEventListener('pointermove', move)
       handle.removeEventListener('pointerup', stop)
       handle.removeEventListener('pointercancel', stop)
       try {
-        localStorage.setItem(LS_LIST_W_KEY, String(width))
+        localStorage.setItem(idle ? LS_LIST_IDLE_W_KEY : LS_LIST_W_KEY, String(width))
       } catch {}
     }
     handle.addEventListener('pointermove', move)
     handle.addEventListener('pointerup', stop)
     handle.addEventListener('pointercancel', stop)
-  }, [listWidth])
+  }, [])
   const toggleRail = useCallback(() => {
     setRailCollapsed(current => {
       try {
@@ -4483,6 +4490,12 @@ export default function DevMailPage() {
     setOpenFailed(null)
   }
 
+  const closeReader = () => {
+    cancelThreadOpen()
+    setReaderOpenMobile(false)
+    if (!listHidden) setSelectedId(null)
+  }
+
   const openThread = async (threadId: string, latestId: string) => {
     setOpenFailed(null)
     prefetchBody(latestId)
@@ -6549,7 +6562,7 @@ export default function DevMailPage() {
         else if (filesOpen) setFilesOpen(false)
         else if (settingsOpen) closeSettings()
         else if (threadOpening || openFailed) { cancelThreadOpen(); setReaderOpenMobile(false) }
-        else if (readerOpenMobile) setReaderOpenMobile(false)
+        else if (readerOpenMobile) closeReader()
         else if (selectedId) setSelectedId(null)
         return
       }
@@ -9412,6 +9425,7 @@ export default function DevMailPage() {
         ['--brand-mark' as string]: `url('${CLIENT_BRAND.chromeMarkUrl}')`,
         ['--mail-lead' as string]: String(readerSpacing),
         ['--list-chosen' as string]: `${listWidth}px`,
+        ...(idleListWidth ? { ['--list-idle' as string]: `${idleListWidth}px` } : {}),
       } as React.CSSProperties}
     >
       {actingAs && (
@@ -9784,8 +9798,13 @@ export default function DevMailPage() {
           title="Drag to resize"
           onPointerDown={startListResize}
           onDoubleClick={() => {
-            setListWidth(LIST_W_DEFAULT)
             try {
+              if (listWidened()) {
+                setIdleListWidth(null)
+                localStorage.removeItem(LS_LIST_IDLE_W_KEY)
+                return
+              }
+              setListWidth(LIST_W_DEFAULT)
               localStorage.setItem(LS_LIST_W_KEY, String(LIST_W_DEFAULT))
             } catch {}
           }}
@@ -10368,7 +10387,7 @@ export default function DevMailPage() {
                 back to. On a wide one it is beside us, and the only thing to do is close. */}
             <button
               className={styles.actionBtn}
-              onClick={() => { cancelThreadOpen(); if (listHidden) setReaderOpenMobile(false); else setSelectedId(null) }}
+              onClick={closeReader}
             >
               {listHidden ? <>{ICONS.back} Back</> : <>{ICONS.close} Close</>}
             </button>

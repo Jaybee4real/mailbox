@@ -108,9 +108,8 @@
 }
 @media (min-width: 1280px) {
   .appListWide {
-    --list-w: max(var(--list-chosen, 400px), min(calc((100vw - var(--rail-w)) * 0.56), 860px));
+    --list-w: var(--list-idle, max(var(--list-chosen, 400px), min(calc((100vw - var(--rail-w)) * 0.42), 645px)));
   }
-  .appListWide .listResize { display: none; }
 }
 .appListEasing {
   transition: grid-template-columns 440ms cubic-bezier(0.22, 1, 0.36, 1);
