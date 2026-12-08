@@ -1979,11 +1979,21 @@ export default function DevMailPage() {
   const [dragState, setDragState] = useState<'idle' | 'armed' | 'over'>('idle')
   const dragDepth = useRef(0)
   const [sending, setSending] = useState(false)
-  const [composeError, setComposeError] = useState('')
+  const [composeFailure, setComposeFailure] = useState({ text: '', tick: 0 })
+  const composeError = composeFailure.text
+  const setComposeError = useCallback(
+    (text: string) => setComposeFailure(current => ({ text, tick: text ? current.tick + 1 : current.tick })),
+    [],
+  )
   const [draftId, setDraftId] = useState<string | null>(null)
   const [draftMailbox, setDraftMailbox] = useState<string | undefined>(undefined)
   const [quickReply, setQuickReply] = useState('')
-  const [replyError, setReplyError] = useState('')
+  const [replyFailure, setReplyFailure] = useState({ text: '', tick: 0 })
+  const replyError = replyFailure.text
+  const setReplyError = useCallback(
+    (text: string) => setReplyFailure(current => ({ text, tick: text ? current.tick + 1 : current.tick })),
+    [],
+  )
   // Collapsed by default: the signature is long, and the composer is for the message.
   const [sigExpanded, setSigExpanded] = useState(false)
   const [sigPreviewOpen, setSigPreviewOpen] = useState(false)
@@ -7928,6 +7938,16 @@ export default function DevMailPage() {
     })
   }
 
+  const renderSendError = (failure: { text: string; tick: number }, dismiss: () => void, placement: string) => (
+    <div key={failure.tick} className={`${styles.sendError} ${placement}`} role="alert">
+      <span className={styles.sendErrorIcon} aria-hidden>{ICONS.alert}</span>
+      <span className={styles.sendErrorText}>{failure.text}</span>
+      <button type="button" className={styles.sendErrorClose} onClick={dismiss} title="Dismiss" aria-label="Dismiss">
+        {ICONS.close}
+      </button>
+    </div>
+  )
+
   const renderMessageActions = (item: ThreadItem, items: ThreadItem[]) => {
     const tool = (title: string, icon: React.ReactNode, onPress: () => void) => (
       <button
@@ -8574,7 +8594,7 @@ export default function DevMailPage() {
               }
               return (
                 <div className={styles.phoneReply}>
-                  {replyError && <p className={styles.replyError} role="alert">{replyError}</p>}
+                  {replyError && renderSendError(replyFailure, () => setReplyError(''), styles.replyError)}
                   {!composeOpen && attachments.length > 0 && (
                     <div className={styles.replyAttachRow}>
                       {attachments.map((attachment, index) => renderAttachChip(attachment, index, false))}
@@ -8823,9 +8843,7 @@ export default function DevMailPage() {
                   ))}
                 </div>
               </div>
-              {replyError && (
-                <p className={styles.replyError} role="alert">{replyError}</p>
-              )}
+              {replyError && renderSendError(replyFailure, () => setReplyError(''), styles.replyError)}
               {/* The tray and the composer share one attachment list, and both are mounted at
                   once — showing the chips in both made a single file look like two. The
                   composer owns them while it is open. */}
@@ -10837,7 +10855,7 @@ export default function DevMailPage() {
                   )}
                 </>
               )}
-              {composeError && <span className={styles.composeError}>{composeError}</span>}
+              {composeError && renderSendError(composeFailure, () => setComposeError(''), styles.composeError)}
               <span className={styles.footSpacer} />
               <button
                 className={`${styles.attachBtn} ${composeTracked ? '' : styles.attachBtnActive}`}
