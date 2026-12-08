@@ -1,5 +1,5 @@
-import { timingSafeEqual } from 'node:crypto'
 import { NextResponse } from 'next/server'
+import { maintenanceAuthorised } from '@/lib/maintenance-auth'
 import { claimWebhookEvent, completeWebhookEvent, releaseWebhookEvent } from '@/lib/mailbox'
 import { findMissingReceived, ingestReceived } from '@/lib/receive'
 import { velaApiKey } from '@/lib/vela'
@@ -7,17 +7,6 @@ import { velaApiKey } from '@/lib/vela'
 export const runtime = 'nodejs'
 export const maxDuration = 300
 
-function authorised(req: Request): boolean {
-  const secret = process.env.MAINTENANCE_TOKEN
-  if (!secret) return false
-  const token = (req.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '')
-  if (token.length !== secret.length) return false
-  try {
-    return timingSafeEqual(Buffer.from(token), Buffer.from(secret))
-  } catch {
-    return false
-  }
-}
 
 function sinceFrom(req: Request): Date {
   const days = Math.min(Math.max(Number(new URL(req.url).searchParams.get('days') ?? 30) || 30, 1), 90)
@@ -26,7 +15,7 @@ function sinceFrom(req: Request): Date {
 
 /** What the provider received for this domain that never reached the mailbox. Read-only. */
 export async function GET(req: Request) {
-  if (!authorised(req)) return NextResponse.json({ ok: false, error: 'Unauthorised' }, { status: 403 })
+  if (!maintenanceAuthorised(req)) return NextResponse.json({ ok: false, error: 'Unauthorised' }, { status: 403 })
   const apiKey = velaApiKey()
   if (!apiKey) return NextResponse.json({ ok: false, error: 'No provider key' }, { status: 400 })
   const missing = await findMissingReceived(apiKey, sinceFrom(req))
@@ -39,7 +28,7 @@ export async function GET(req: Request) {
  * kind of claim, so a delivery arriving at the same moment cannot store a second copy.
  */
 export async function POST(req: Request) {
-  if (!authorised(req)) return NextResponse.json({ ok: false, error: 'Unauthorised' }, { status: 403 })
+  if (!maintenanceAuthorised(req)) return NextResponse.json({ ok: false, error: 'Unauthorised' }, { status: 403 })
   const apiKey = velaApiKey()
   if (!apiKey) return NextResponse.json({ ok: false, error: 'No provider key' }, { status: 400 })
   const url = new URL(req.url)

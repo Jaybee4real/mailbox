@@ -1654,7 +1654,7 @@ export async function migrateBodiesToBucket(limit: number, countRemaining = fals
 }
 
 /** Full body for one message: the list only carries a snippet, so the reader fetches this. */
-async function htmlFromBucket(key: unknown): Promise<string | null> {
+export async function htmlFromBucket(key: unknown): Promise<string | null> {
   if (typeof key !== 'string' || !key) return null
   const cached = await cachedBody(key)
   if (cached !== null) return cached
