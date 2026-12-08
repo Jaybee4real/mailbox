@@ -3992,12 +3992,21 @@ export default function DevMailPage() {
           referenced.add(sesLocalPart(token))
         }
       }
-      return sentEmails.filter(sent => {
-        if (sent.trashed) return false
-        const inReplyTo = (sent.inReplyTo ?? '').replace(/[<>]/g, '').trim()
-        if (inReplyTo && answered.has(inReplyTo)) return true
-        return Boolean(sent.providerId && referenced.has(sent.providerId))
-      })
+      const live = sentEmails.filter(sent => !sent.trashed)
+      const replyOf = (sent: SentEmail) => (sent.inReplyTo ?? '').replace(/[<>]/g, '').trim()
+      const joined = new Set(
+        live.filter(sent => answered.has(replyOf(sent)) || Boolean(sent.providerId && referenced.has(sent.providerId))),
+      )
+      for (let grew = true; grew; ) {
+        grew = false
+        const ours = new Set([...joined].flatMap(sent => [sent.id, sent.providerId ?? '']).filter(Boolean))
+        for (const sent of live) {
+          if (joined.has(sent) || !ours.has(replyOf(sent))) continue
+          joined.add(sent)
+          grew = true
+        }
+      }
+      return live.filter(sent => joined.has(sent))
     },
     [threadMembers, sentEmails],
   )

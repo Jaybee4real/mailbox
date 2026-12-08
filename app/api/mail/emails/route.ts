@@ -14,7 +14,7 @@ function fromAddressOf(email: SentEmail): string {
 
 export const runtime = 'nodejs'
 
-type SentEmail = { id: string; from: string; to: string[]; subject: string; createdAt: string; scheduledAt: string | null; lastEvent: string; attachmentCount: number }
+type SentEmail = { id: string; from: string; to: string[]; subject: string; createdAt: string; scheduledAt: string | null; lastEvent: string; attachmentCount: number; providerId: string | null }
 
 const KNOWN_AUTO_SUBJECTS = new Set([`Reset your ${BRAND.name} Mail password`])
 
@@ -72,6 +72,7 @@ export async function GET(req: Request) {
     scheduledAt: null,
     lastEvent: item.lastEvent ?? '',
     attachmentCount: item.attachmentCount ?? 0,
+    providerId: item.providerId ?? null,
   }))
 
   // Sent mail is scoped the same way the inbox is, including the one address a
