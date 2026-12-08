@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { absoluteUrls, inlineEmailStyles, keepBlankLines, htmlToPlainText, safeHref, dropUnreachableImages, outlookSafeImages, healGooglePrivateImages, outgoingBody, OWN_PIXEL } from './email-html.ts'
+import { absoluteUrls, inlineEmailStyles, keepBlankLines, keepSpaces, numberNestedLists, htmlToPlainText, safeHref, dropUnreachableImages, outlookSafeImages, healGooglePrivateImages, outgoingBody, OWN_PIXEL } from './email-html.ts'
 
 // A paragraph with no styling of its own gets the base inline style.
 assert.match(inlineEmailStyles('<p>Hello</p>'), /<p style="font-family:Arial[^"]*">Hello<\/p>/)
@@ -121,4 +121,16 @@ assert.equal(outgoingBody('<p>Hi</p>', 'https://mail.example.com', null), '<p>Hi
 assert.equal(keepBlankLines('<p>One</p><p></p><p>Two</p>'), '<p>One</p><p><br></p><p>Two</p>')
 assert.equal(keepBlankLines('<p style="margin:0"> &nbsp; </p>'), '<p style="margin:0"><br></p>')
 assert.equal(keepBlankLines('<p>Kept</p>'), '<p>Kept</p>')
+assert.equal(
+  numberNestedLists('<ol><li>a<ol><li>b<ol><li>c<ol><li>d</li></ol></li></ol></li></ol></li></ol><ol><li>e</li></ol>'),
+  '<ol><li>a<ol type="a"><li>b<ol type="i"><li>c<ol><li>d</li></ol></li></ol></li></ol></li></ol><ol><li>e</li></ol>',
+)
+assert.equal(numberNestedLists('<ol><li><ol type="I"><li>x</li></ol></li></ol>'), '<ol><li><ol type="I"><li>x</li></ol></li></ol>')
+assert.match(inlineEmailStyles('<ol type="i"><li>x</li></ol>'), /<ol type="i" style="list-style-type:lower-roman;[^"]*padding-left:40px;/)
+assert.match(inlineEmailStyles('<ol><li>x</li></ol>'), /<ol style="list-style-type:decimal;/)
+assert.match(inlineEmailStyles('<ul><li>x</li></ul>'), /<ul style="[^"]*padding-left:40px;/)
+assert.equal(keepSpaces('<p>Total:   10</p>'), '<p>Total:&nbsp;&nbsp; 10</p>')
+assert.equal(keepSpaces('<p>a\tb</p>'), '<p>a&nbsp;&nbsp;&nbsp;&nbsp;b</p>')
+assert.equal(keepSpaces('<p style="a:  b">one two</p>'), '<p style="a:  b">one two</p>')
+assert.equal(keepSpaces('<pre>x    y</pre><p>x  y</p>'), '<pre>x    y</pre><p>x&nbsp; y</p>')
 assert.match(htmlToPlainText(keepBlankLines('<p>One</p><p></p><p>Two</p>')), /One\n\n+Two/)

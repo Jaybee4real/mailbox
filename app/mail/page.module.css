@@ -2305,7 +2305,10 @@
 .rteSurface h1 { font-size: 24px; margin: 22px 0 12px; }
 .rteSurface h2 { font-size: 20px; margin: 20px 0 10px; }
 .rteSurface h3 { font-size: 17px; margin: 18px 0 8px; }
-.rteSurface ul, .rteSurface ol { margin: 0 0 var(--rte-gap, 8px); padding-left: 22px; }
+.rteSurface ul, .rteSurface ol { margin: 0 0 var(--rte-gap, 8px); padding-left: 40px; }
+.rteSurface ol ol:not([type]) { list-style-type: lower-alpha; }
+.rteSurface ol ol ol:not([type]) { list-style-type: lower-roman; }
+.rteSurface ol ol ol ol:not([type]) { list-style-type: decimal; }
 .rteSurface li { margin: 0 0 6px; }
 .rteSurface a { color: var(--nc-violet-500); text-decoration: underline; }
 .rteSurface blockquote {

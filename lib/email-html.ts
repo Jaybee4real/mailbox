@@ -18,8 +18,8 @@ const STYLES: Record<string, string> = {
   h1: `${FONT}font-size:24px;line-height:1.3;color:#030712;margin:24px 0 12px;font-weight:700;`,
   h2: `${FONT}font-size:20px;line-height:1.35;color:#030712;margin:22px 0 10px;font-weight:700;`,
   h3: `${FONT}font-size:17px;line-height:1.4;color:#030712;margin:20px 0 8px;font-weight:700;`,
-  ul: `${FONT}font-size:15px;line-height:1.65;color:#030712;margin:0 0 14px;padding-left:22px;`,
-  ol: `${FONT}font-size:15px;line-height:1.65;color:#030712;margin:0 0 14px;padding-left:22px;`,
+  ul: `${FONT}font-size:15px;line-height:1.65;color:#030712;margin:0 0 14px;padding-left:40px;`,
+  ol: `${FONT}font-size:15px;line-height:1.65;color:#030712;margin:0 0 14px;padding-left:40px;`,
   li: 'margin:0 0 6px;',
   blockquote:
     `${FONT}font-size:15px;line-height:1.65;color:#45414f;margin:0 0 14px;padding:2px 0 2px 14px;border-left:3px solid #E8E2F4;`,
@@ -53,16 +53,57 @@ export function inlineEmailStyles(html: string, base?: { family?: string; size?:
     if (!existing) return `${attrs} style="${style}"`
     return attrs.replace(existing[0], ` style="${style}${existing[1]}"`)
   }
-  return html.replace(/<([a-z0-9]+)((?:\s[^>]*)?)>/gi, (match, rawTag: string, attrs: string) => {
+  return numberNestedLists(html).replace(/<([a-z0-9]+)((?:\s[^>]*)?)>/gi, (match, rawTag: string, attrs: string) => {
     const tag = rawTag.toLowerCase()
     if (!styles[tag]) return match
-    return `<${rawTag}${withBase(tag, attrs)}>`
+    const styled = withBase(tag, attrs)
+    if (tag !== 'ol') return `<${rawTag}${styled}>`
+    const marker = LIST_STYLE[/\stype="([aAiI1])"/.exec(attrs)?.[1] ?? '1']
+    return `<${rawTag}${styled.replace(' style="', ` style="list-style-type:${marker};`)}>`
+  })
+}
+
+const LIST_STYLE: Record<string, string> = { '1': 'decimal', a: 'lower-alpha', A: 'upper-alpha', i: 'lower-roman', I: 'upper-roman' }
+const NESTED_MARKERS = ['1', 'a', 'i']
+
+/** A numbered list inside another counts 1, a, i as Gmail and Google Docs do, so the levels read apart in any client. */
+export function numberNestedLists(html: string): string {
+  let depth = 0
+  return html.replace(/<(\/?)ol\b([^>]*)>/gi, (match, closing: string, attrs: string) => {
+    if (closing) {
+      depth = Math.max(0, depth - 1)
+      return match
+    }
+    const marker = NESTED_MARKERS[depth % NESTED_MARKERS.length]
+    depth += 1
+    if (/\stype=/i.test(attrs) || marker === '1') return match
+    return `<ol type="${marker}"${attrs}>`
   })
 }
 
 /** The editor records a blank line as an empty paragraph, which mail clients and print draw at no height. */
 export function keepBlankLines(html: string): string {
   return html.replace(/<p(\s[^>]*)?>(\s|&nbsp;)*<\/p>/gi, (_match, attrs = '') => `<p${attrs}><br></p>`)
+}
+
+/** Mail clients collapse runs of spaces and tabs, so the spacing the writer typed is pinned with non-breaking spaces. */
+export function keepSpaces(html: string): string {
+  let raw = 0
+  return html
+    .split(/(<[^>]*>)/)
+    .map(part => {
+      if (part.startsWith('<')) {
+        const tag = /^<(\/?)(pre|style|script|textarea)\b/i.exec(part)
+        if (tag) raw += tag[1] ? -1 : 1
+        return part
+      }
+      if (raw > 0) return part
+      return part
+        .replace(/\t/g, '\u00a0\u00a0\u00a0\u00a0')
+        .replace(/ {2,}/g, run => '&nbsp;'.repeat(run.length - 1) + ' ')
+        .replace(/\u00a0/g, '&nbsp;')
+    })
+    .join('')
 }
 
 /**

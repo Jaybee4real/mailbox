@@ -15,7 +15,7 @@ export function cleanPastedHtml(html: string): string {
       const kept = css
         .split(';')
         .map(rule => rule.trim())
-        .filter(rule => /^(font-weight|font-style|text-decoration|color|background(-color)?|text-align)\s*:/i.test(rule))
+        .filter(rule => /^(font-weight|font-style|text-decoration|color|background(-color)?|text-align|list-style-type)\s*:/i.test(rule))
         .filter(rule => !/mso-|windowtext/i.test(rule))
         .join(';')
       return kept ? ` style="${kept}"` : ''

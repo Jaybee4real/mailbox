@@ -13,7 +13,7 @@ import { subscribePush, unsubscribePush, useInstall, useNotifications } from './
 import { InstallGuide } from './InstallGuide'
 import RichEditor from './RichEditor'
 import type { Editor } from '@tiptap/react'
-import { inlineEmailStyles, htmlToPlainText, dropUnreachableImages, keepBlankLines, outlookSafeImages, stripOwnPixel, healGooglePrivateImages } from '@/lib/email-html'
+import { inlineEmailStyles, htmlToPlainText, dropUnreachableImages, keepBlankLines, keepSpaces, outlookSafeImages, stripOwnPixel, healGooglePrivateImages } from '@/lib/email-html'
 import { designsForDark, pinColorScheme } from '@/lib/color-scheme'
 import { BUILTIN_FONTS, DEFAULT_LINE_SPACING, EMPTY_FONT, FONT_SIZES, LINE_SPACINGS, fontFaceCss, fontStack, lineSpacingOf, type BaseFont, type CustomFont, paragraphGap } from '@/lib/fonts'
 import MailSelect, { GLYPH } from './MailSelect'
@@ -733,7 +733,7 @@ function buildEmailHtml(
   const body = data.bodyHtml.trim() ? data.bodyHtml : markdownToHtml(data.markdown)
   const inner = body + linksHtml + (data.useSignature ? signatureHtml : '')
   const fonts = fontCss ? `<style>${fontCss}</style>` : ''
-  return `${fonts}<div style="font-family:${fontStack(base.family)};font-size:${base.size || '15px'};line-height:${lineSpacingOf(base)};color:#030712;">${outlookSafeImages(inlineEmailStyles(keepBlankLines(inner), base))}</div>${data.quoteHtml ?? ''}`
+  return `${fonts}<div style="font-family:${fontStack(base.family)};font-size:${base.size || '15px'};line-height:${lineSpacingOf(base)};color:#030712;">${outlookSafeImages(inlineEmailStyles(keepBlankLines(keepSpaces(inner)), base))}</div>${data.quoteHtml ?? ''}`
 }
 
 function buildEmailText(data: ComposeData, signatureText: string, linksText = ''): string {
@@ -1002,6 +1002,7 @@ const readerTheme = (spacing: number, dark: boolean, ownDark: boolean) => `<styl
     overflow-wrap: anywhere;
   }
   .nc-paper p { margin: 0 0 ${paragraphGap(spacing)}; }
+  .nc-paper ol[style*="padding-left:22px"], .nc-paper ul[style*="padding-left:22px"] { padding-left: 40px !important; }
   .nc-paper img { max-width: 100%; height: auto; }
   .nc-paper a { color: ${ownDark ? '#B69CFF' : '#5418C2'}; }
   details.nc-quote { margin: 4px 0 0; }
@@ -4284,12 +4285,13 @@ export default function DevMailPage() {
 
   const selectedIsThread = selectedInbound ? unifiedThread(selectedInbound.id).length > 1 : false
 
+  const selectedRisky = Boolean(selectedInbound?.risk && selectedInbound.risk !== 'clean')
   useEffect(() => {
-    setShowRemote(settings.showRemoteImages)
+    setShowRemote(settings.showRemoteImages && !selectedRisky)
     setShowFullHeaders(false)
     setReaderMode('preview')
     setLabelMenuOpen(false)
-  }, [selectedId, settings.showRemoteImages])
+  }, [selectedId, settings.showRemoteImages, selectedRisky])
 
   // Auto-open the newest message in the conversation — which may be one of our own replies,
   // so it's the last item of the unified thread rather than the latest inbound.
@@ -6294,6 +6296,9 @@ export default function DevMailPage() {
       @page { margin: 14mm; }
       body { margin: 0; font-family: Arial, Helvetica, sans-serif; font-size: 14px; color: #111; line-height: ${readerSpacing}; word-break: break-word; overflow-wrap: anywhere; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
       p { margin: 0 0 ${paragraphGap(readerSpacing)}; }
+      ol, ul { padding-left: 40px; }
+      ol[style*="padding-left:22px"], ul[style*="padding-left:22px"] { padding-left: 40px !important; }
+      li { break-inside: avoid; }
       img { max-width: 100%; height: auto; }
       table { max-width: 100%; }
       .nc-earlier { margin-top: 28px; padding-top: 12px; border-top: 1px solid #ccc; }
@@ -7661,8 +7666,10 @@ export default function DevMailPage() {
     })
   }
 
-  const renderBubbleBody = (html: string | null, text: string | null) => {
-    const images = extractBubbleImages(html)
+  const renderBubbleBody = (html: string | null, text: string | null, allowRemote = true) => {
+    const images = extractBubbleImages(html).filter(
+      src => allowRemote || src.startsWith('data:') || src.startsWith(window.location.origin),
+    )
     const body = cleanBubbleText(html, text)
     return (
       <div className={styles.bubbleContent}>
@@ -7921,7 +7928,13 @@ export default function DevMailPage() {
               ) : (
                 <>
                   {mine ? renderSentAttachments(item.sent) : renderInboundAttachments(item.inbound)}
-                  {renderBubbleBody(mine ? detail?.html ?? null : item.inbound.html, mine ? detail?.text ?? null : item.inbound.text)}
+                  {renderBubbleBody(
+                    mine
+                      ? detail?.html ? resolveInlineImages(detail.html, detail.inlineImages, window.location.origin) : null
+                      : item.inbound.html ? resolveInlineImages(item.inbound.html, item.inbound.inlineImages, window.location.origin) : null,
+                    mine ? detail?.text ?? null : item.inbound.text,
+                    mine || showRemote,
+                  )}
                 </>
               )
             ) : mine ? (
