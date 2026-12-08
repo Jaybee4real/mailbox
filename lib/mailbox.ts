@@ -489,6 +489,7 @@ export function ensureMailSchema(): Promise<void> {
       await sqlRaw('CREATE INDEX IF NOT EXISTS mail_inbox_unread_thread_idx ON mail_inbox (thread_id) WHERE read = 0').catch(() => {})
       await sqlRaw('CREATE INDEX IF NOT EXISTS mail_inbox_thread_any_idx ON mail_inbox (thread_id, received_at DESC, id DESC)').catch(() => {})
       await sqlRaw(`CREATE INDEX IF NOT EXISTS mail_inbox_message_id_idx ON mail_inbox (json_extract(thread_meta, '$."message-id"'))`).catch(() => {})
+      await sqlRaw(`CREATE INDEX IF NOT EXISTS mail_inbox_reply_local_idx ON mail_inbox (${REPLY_LOCAL_PART})`).catch(() => {})
       await sqlRaw('ALTER TABLE mail_sent ADD COLUMN provider_id TEXT').catch(() => {})
       await sqlRaw('CREATE INDEX IF NOT EXISTS mail_sent_provider_idx ON mail_sent (provider_id)').catch(() => {})
       await sqlRaw("UPDATE mail_sent SET provider_id = id WHERE provider_id IS NULL AND provider = 'ses'").catch(() => {})
@@ -2517,6 +2518,101 @@ export async function readSentArchive(options: {
     attachmentCount: Number(row.attach_count ?? 0),
     isAuto: Boolean(Number(row.is_auto ?? 0)),
     providerId: row.provider_id == null ? null : String(row.provider_id),
+  }))
+}
+
+const REPLY_LOCAL_PART = `lower(substr(json_extract(thread_meta, '$."in-reply-to"'), 2, instr(json_extract(thread_meta, '$."in-reply-to"'), '@') - 2))`
+
+export type SentConversation = { key: string; count: number }
+
+/**
+ * Which conversation each sent message belongs to, and how many messages that conversation
+ * holds, for listing Sent one row per conversation. Sent messages join through the message
+ * each answers: another of ours, or received mail and so that mail's thread, and a thread
+ * whose mail answers one of ours pulls that message in too.
+ */
+export async function sentConversations(
+  rows: Array<{ id: string; providerId: string | null; inReplyTo: string | null; owner: string }>,
+): Promise<Map<string, SentConversation>> {
+  const parent = new Map<string, string>()
+  const find = (node: string): string => {
+    let root = node
+    while (parent.has(root) && parent.get(root) !== root) root = parent.get(root)!
+    parent.set(node, root)
+    return root
+  }
+  const union = (left: string, right: string) => {
+    const [rootLeft, rootRight] = [find(left), find(right)]
+    if (rootLeft !== rootRight) parent.set(rootRight, rootLeft)
+  }
+  const clean = (value: string | null) => (value ?? '').replace(/[<>]/g, '').trim()
+  const sentByRef = new Map<string, string>()
+  for (const row of rows) {
+    find(`s:${row.id}`)
+    sentByRef.set(row.id.toLowerCase(), row.id)
+    if (row.providerId) sentByRef.set(row.providerId.toLowerCase(), row.id)
+  }
+  const unresolved = new Map<string, string[]>()
+  for (const row of rows) {
+    const ref = clean(row.inReplyTo)
+    if (!ref) continue
+    const sibling = sentByRef.get(ref.toLowerCase()) ?? sentByRef.get(sesLocalPart(ref).toLowerCase())
+    if (sibling) union(`s:${row.id}`, `s:${sibling}`)
+    else unresolved.set(ref, [...(unresolved.get(ref) ?? []), row.id])
+  }
+
+  const threadNode = (owner: unknown, threadId: unknown) => `t:${String(owner ?? '').toLowerCase()}\u0000${String(threadId)}`
+  const threads = new Map<string, { owner: string; threadId: string }>()
+  const chunk = <T,>(list: T[], size: number) => Array.from({ length: Math.ceil(list.length / size) }, (_unused, index) => list.slice(index * size, index * size + size))
+  const sql = db()
+  for (const refs of chunk([...unresolved.keys()], 400)) {
+    const found = await tagged(sql,
+      `SELECT id, lower(owner) AS owner, thread_id, json_extract(thread_meta, '$."message-id"') AS message_id FROM mail_inbox
+       WHERE thread_id IS NOT NULL AND (id IN (SELECT value FROM json_each(?))
+         OR json_extract(thread_meta, '$."message-id"') IN (SELECT '<' || value || '>' FROM json_each(?)))`,
+      [JSON.stringify(refs), JSON.stringify(refs)])
+    for (const row of found) {
+      const node = threadNode(row.owner, row.thread_id)
+      threads.set(node, { owner: String(row.owner ?? ''), threadId: String(row.thread_id) })
+      for (const ref of [String(row.id), clean(String(row.message_id ?? ''))]) {
+        for (const sentId of unresolved.get(ref) ?? []) union(`s:${sentId}`, node)
+      }
+    }
+  }
+  const answeredLocal = rows.flatMap(row => (row.providerId ? [row.providerId.toLowerCase()] : []))
+  for (const locals of chunk(answeredLocal, 400)) {
+    const found = await tagged(sql,
+      `SELECT lower(owner) AS owner, thread_id, ${REPLY_LOCAL_PART} AS answered FROM mail_inbox
+       WHERE thread_id IS NOT NULL AND ${REPLY_LOCAL_PART} IN (SELECT value FROM json_each(?))`,
+      [JSON.stringify(locals)])
+    for (const row of found) {
+      const sentId = sentByRef.get(String(row.answered ?? ''))
+      if (!sentId) continue
+      const node = threadNode(row.owner, row.thread_id)
+      threads.set(node, { owner: String(row.owner ?? ''), threadId: String(row.thread_id) })
+      union(`s:${sentId}`, node)
+    }
+  }
+
+  const received = new Map<string, number>()
+  for (const pairs of chunk([...threads.entries()], 300)) {
+    const counted = await tagged(sql,
+      `SELECT owner, thread_id, count - trashed_count - spam_count AS n FROM mail_threads
+       WHERE (owner || char(0) || thread_id) IN (SELECT value FROM json_each(?))`,
+      [JSON.stringify(pairs.map(([, thread]) => `${thread.owner}\u0000${thread.threadId}`))])
+    for (const row of counted) {
+      const root = find(threadNode(row.owner, row.thread_id))
+      received.set(root, (received.get(root) ?? 0) + Math.max(0, Number(row.n ?? 0)))
+    }
+  }
+  const sentPerRoot = new Map<string, number>()
+  for (const row of rows) {
+    const root = find(`s:${row.id}`)
+    sentPerRoot.set(root, (sentPerRoot.get(root) ?? 0) + 1)
+  }
+  return new Map(rows.map(row => {
+    const root = find(`s:${row.id}`)
+    return [row.id, { key: root, count: (sentPerRoot.get(root) ?? 1) + (received.get(root) ?? 0) }]
   }))
 }
 

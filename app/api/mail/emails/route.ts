@@ -4,7 +4,7 @@ import { matchesQuery, parseQuery } from '@/app/mail/search'
 import { adminRefusal, FORWARD_RECIPIENTS, mailAuthGuard, resolveAccount } from '@/lib/dev-auth'
 import { scopeFor } from '@/lib/scope'
 import { changeableSentIds } from '@/lib/sent-access'
-import { readSentFlags, setSentFlags, readPixelOpens, readSentMeta, readSentOrigins, setSentMetaOwner, listAccounts, readSentArchive, type SentFlags } from '@/lib/mailbox'
+import { readSentFlags, setSentFlags, readPixelOpens, readSentMeta, readSentOrigins, setSentMetaOwner, listAccounts, readSentArchive, sentConversations, type SentFlags } from '@/lib/mailbox'
 
 const SHARED_ADDRESS = BRAND.supportEmail.replace(/^.*<|>$/g, '').trim().toLowerCase()
 
@@ -127,8 +127,14 @@ export async function GET(req: Request) {
       }),
     )
 
+  const conversations = await sentConversations(emails).catch(() => new Map<string, { key: string; count: number }>())
+  const grouped = emails.map(email => ({
+    ...email,
+    conversation: conversations.get(email.id)?.key ?? email.id,
+    conversationCount: conversations.get(email.id)?.count ?? 1,
+  }))
   const truncated = Boolean(query) && archive.length >= SEARCH_LIMIT
-  return NextResponse.json({ ok: true, emails, flags, opens, origins, searched: Boolean(query), truncated })
+  return NextResponse.json({ ok: true, emails: grouped, flags, opens, origins, searched: Boolean(query), truncated })
 }
 
 export async function PATCH(req: Request) {

@@ -198,6 +198,8 @@ type Folder = 'inbox' | 'starred' | 'snoozed' | 'sent' | 'scheduled' | 'drafts' 
 type SentEmail = {
   id: string
   providerId?: string | null
+  conversation?: string
+  conversationCount?: number
   from: string
   to: string[]
   cc?: string[]
@@ -4246,10 +4248,26 @@ export default function DevMailPage() {
     }
     const searched = folder === 'sent' && sentSearchResults
     const source = folder === 'scheduled' ? scheduledEmails : searched ? sentSearchResults : deliveredEmails
-    return source
+    const shown = source
       .filter(entry => searched || matches(`${entry.to.join(' ')} ${entry.subject}`))
       .filter(entry => !(folder === 'sent' && (entry.archived || entry.trashed || sentAsleep(entry))))
-      .map(entry => sentToItem(entry))
+    if (folder !== 'sent') return shown.map(entry => sentToItem(entry))
+    const conversations = new Map<string, SentEmail[]>()
+    for (const entry of shown) {
+      const key = entry.conversation ?? entry.id
+      conversations.set(key, [...(conversations.get(key) ?? []), entry])
+    }
+    return [...conversations.values()].map(members => {
+      const newest = members.reduce((latest, entry) => (Date.parse(entry.createdAt) > Date.parse(latest.createdAt) ? entry : latest))
+      return {
+        ...sentToItem(newest),
+        unread: members.some(entry => entry.unread),
+        starred: members.some(entry => entry.starred),
+        hasAttachment: members.some(entry => (entry.attachmentCount ?? 0) > 0),
+        threadCount: Math.max(members.length, ...members.map(entry => entry.conversationCount ?? 1)),
+        labels: [...new Set(members.flatMap(entry => entry.labels ?? []))],
+      }
+    })
   }, [folder, isInboundFolder, inboxEmails, drafts, mailboxAll, mailbox, mailboxes, scheduledEmails, deliveredEmails, sentSearchResults, matches, matchesInbound, matchesSent, inboxFolderPredicate, threadKeys, now, hideForwarded, threadSentMembers, detailCache, threads, search, inboxFilters, showFiltered, listShow, priorityIds, selectedId])
 
   const listSettling = searching || sentSearching || ((mailboxLoading || !threadsResolved) && listItems.length === 0)
@@ -4265,14 +4283,16 @@ export default function DevMailPage() {
   const listCountFigure = listCountPaging
     ? `${loadedRows.toLocaleString()} of ${folderConversationTotal!.toLocaleString()}`
     : (folderConversationTotal ?? loadedRows).toLocaleString()
+  const listRowNoun = (count: number) =>
+    isInboundFolder || folder === 'sent' ? (count === 1 ? 'conversation' : 'conversations') : count === 1 ? 'message' : 'messages'
   const listCountUnit = !isInboundFolder
-    ? loadedRows === 1 ? 'message' : 'messages'
+    ? listRowNoun(loadedRows)
     : listCountPaging
       ? 'conversations loaded'
       : (folderConversationTotal ?? loadedRows) === 1 ? 'conversation' : 'conversations'
   const listCountLoading = isInboundFolder ? !search.trim() && !threadsResolved : mailboxLoading && loadedRows === 0
   const listCountTitle = listCountLoading
-    ? `Loading ${isInboundFolder ? 'conversations' : 'messages'}`
+    ? `Loading ${listRowNoun(2)}`
     : `${listCountFigure} ${listCountUnit}`
 
   const selectedInbound = selectedId ? inboxEmails.find(entry => entry.id === selectedId) ?? null : null
@@ -4744,6 +4764,16 @@ export default function DevMailPage() {
     [sentEmails, sentSearchResults],
   )
 
+  const sentGroupIds = useCallback(
+    (id: string) => {
+      const pool = [...sentEmails, ...(sentSearchResults ?? [])]
+      const key = pool.find(entry => entry.id === id)?.conversation
+      if (!key) return [id]
+      return [...new Set([id, ...pool.filter(entry => entry.conversation === key).map(entry => entry.id)])]
+    },
+    [sentEmails, sentSearchResults],
+  )
+
   const setSentFlag = useCallback(
     (ids: string[], flags: Partial<Pick<SentEmail, 'starred' | 'archived' | 'trashed' | 'unread' | 'labels' | 'snoozedUntil'>>) => {
       setSentEmails(list => list.map(entry => (ids.includes(entry.id) ? { ...entry, ...flags } : entry)))
@@ -4800,7 +4830,7 @@ export default function DevMailPage() {
       const sentIds: string[] = []
       for (const id of ids) {
         if (inboxEmails.some(entry => entry.id === id)) inboundIds.push(...threadIds(id))
-        else if (isSentId(id)) sentIds.push(id)
+        else if (isSentId(id)) sentIds.push(...sentGroupIds(id))
       }
       if (inboundIds.length) setInboundFlag(Array.from(new Set(inboundIds)), flags)
       if (sentIds.length) {
@@ -4812,7 +4842,7 @@ export default function DevMailPage() {
       }
       setSelectedBulk(new Set())
     },
-    [selectedBulk, inboxEmails, isSentId, threadIds, setInboundFlag, setSentFlag],
+    [selectedBulk, inboxEmails, isSentId, sentGroupIds, threadIds, setInboundFlag, setSentFlag],
   )
 
   const bulkDeleteDrafts = useCallback(() => {
@@ -9195,7 +9225,7 @@ export default function DevMailPage() {
                     className={styles.iconBtn}
                     title={selectedSent.archived ? 'Move to Sent' : 'Archive'}
                     onClick={() => {
-                      setSentFlag([selectedSent.id], { archived: !selectedSent.archived })
+                      setSentFlag(sentGroupIds(selectedSent.id), { archived: !selectedSent.archived })
                       if (!selectedSent.archived) leaveSent()
                     }}
                   >
@@ -9213,7 +9243,7 @@ export default function DevMailPage() {
                     aria-haspopup="menu"
                     aria-expanded={snoozeMenuOpen}
                     onClick={() => {
-                      if (sentSnoozed) setSentFlag([selectedSent.id], { snoozedUntil: null })
+                      if (sentSnoozed) setSentFlag(sentGroupIds(selectedSent.id), { snoozedUntil: null })
                       else setSnoozeMenuOpen(open => !open)
                     }}
                   >
@@ -9228,7 +9258,7 @@ export default function DevMailPage() {
                           className={styles.snoozeItem}
                           onClick={() => {
                             setSnoozeMenuOpen(false)
-                            setSentFlag([selectedSent.id], { snoozedUntil: choice.at.toISOString() })
+                            setSentFlag(sentGroupIds(selectedSent.id), { snoozedUntil: choice.at.toISOString() })
                             leaveSent()
                           }}
                         >
@@ -9245,7 +9275,7 @@ export default function DevMailPage() {
                   className={styles.iconBtn}
                   title={selectedSent.unread ? 'Mark read' : 'Mark unread'}
                   onClick={() => {
-                    setSentFlag([selectedSent.id], { unread: !selectedSent.unread })
+                    setSentFlag(sentGroupIds(selectedSent.id), { unread: !selectedSent.unread })
                     if (!selectedSent.unread) leaveSent()
                   }}
                 >
@@ -9255,7 +9285,7 @@ export default function DevMailPage() {
                   <button
                     className={styles.iconBtn}
                     title="Restore"
-                    onClick={() => setSentFlag([selectedSent.id], { trashed: false })}
+                    onClick={() => setSentFlag(sentGroupIds(selectedSent.id), { trashed: false })}
                   >
                     {ICONS.restore}
                   </button>
@@ -9264,7 +9294,7 @@ export default function DevMailPage() {
                     className={styles.iconBtn}
                     title="Delete"
                     onClick={() => {
-                      setSentFlag([selectedSent.id], { trashed: true })
+                      setSentFlag(sentGroupIds(selectedSent.id), { trashed: true })
                       leaveSent()
                     }}
                   >
@@ -10378,7 +10408,7 @@ export default function DevMailPage() {
                 {!isInboundFolder
                   ? sentSearchTruncated
                     ? `Newest ${listItems.length.toLocaleString()} matches shown — narrow the search to reach older ones`
-                    : `${listItems.length.toLocaleString()} ${listItems.length === 1 ? 'message' : 'messages'}`
+                    : `${listItems.length.toLocaleString()} ${listRowNoun(listItems.length)}`
                   : search.trim() && inboxTotal
                     // A search knows how many messages it matched but not how many
                     // conversations they fall into, so say both rather than neither.
