@@ -5634,6 +5634,40 @@ export default function DevMailPage() {
       })
   }, [undo, now, loadSent, loadQueued, apiHeaders])
 
+  const undoQueuedSend = async (id: string) => {
+    if (undo?.id === id) return undoSend()
+    try {
+      const response = await fetch(`/api/mail/scheduled?id=${encodeURIComponent(id)}`, { method: 'DELETE', headers: apiHeaders() })
+      const data = await response.json()
+      if (!data.ok) {
+        setSentFlash(response.status === 404 ? 'Too late — already sent' : `Could not cancel: ${data.error}`)
+        window.setTimeout(() => setSentFlash(''), 3000)
+        return
+      }
+      const draft = data.draft as { to: string[]; cc: string[]; bcc: string[]; replyTo: string[]; subject: string; html: string | null; text: string | null; inReplyTo: string | null; attachments: number } | null
+      if (draft) {
+        openCompose({
+          to: draft.to,
+          cc: draft.cc,
+          bcc: draft.bcc,
+          replyTo: draft.replyTo.join(', '),
+          subject: draft.subject,
+          bodyHtml: draft.html ? stripOwnPixel(draft.html) : escapeHtml(draft.text ?? '').replace(/\n/g, '<br>'),
+          useSignature: false,
+          inReplyTo: draft.inReplyTo ?? undefined,
+        })
+      }
+      setSentFlash(draft?.attachments ? 'Canceled — back to draft; attach the files again' : 'Canceled — back to draft')
+      window.setTimeout(() => setSentFlash(''), 3500)
+      if (selectedId === id) setSelectedId(null)
+      loadSent()
+      loadQueued()
+    } catch {
+      setSentFlash('Could not cancel')
+      window.setTimeout(() => setSentFlash(''), 3000)
+    }
+  }
+
   const cancelScheduled = async (id: string) => {
     try {
       const waiting = queuedSends.some(entry => entry.id === id)
@@ -10036,6 +10070,25 @@ export default function DevMailPage() {
                       }`}
                     >
                       {item.chip}
+                    </span>
+                  )}
+                  {item.chip === 'sending' && (
+                    <span
+                      role="button"
+                      tabIndex={0}
+                      className={`${styles.toastUndo} ${styles.rowUndo}`}
+                      onClick={event => {
+                        event.stopPropagation()
+                        undoQueuedSend(item.id)
+                      }}
+                      onKeyDown={event => {
+                        if (event.key === 'Enter') {
+                          event.stopPropagation()
+                          undoQueuedSend(item.id)
+                        }
+                      }}
+                    >
+                      Undo
                     </span>
                   )}
                 </span>

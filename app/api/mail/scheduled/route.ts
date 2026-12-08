@@ -24,7 +24,21 @@ export async function DELETE(req: Request) {
   if (!cancelled) {
     return NextResponse.json({ ok: false, error: 'That message is not waiting to be sent' }, { status: 404 })
   }
-  return NextResponse.json({ ok: true })
+  const send = cancelled.send
+  const draft = send
+    ? {
+        to: send.recipients,
+        cc: send.cc,
+        bcc: send.bcc,
+        replyTo: send.replyTo,
+        subject: send.subject,
+        html: send.payload.html ?? null,
+        text: send.payload.text ?? null,
+        inReplyTo: send.inReplyTo,
+        attachments: send.storedAttachments.length,
+      }
+    : null
+  return NextResponse.json({ ok: true, draft })
 }
 
 export async function PATCH(req: Request) {

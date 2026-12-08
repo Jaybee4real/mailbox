@@ -78,15 +78,15 @@ export async function listScheduled(owner: string | null): Promise<ScheduledRow[
 }
 
 /** Cancelling is only ever the owner's to do, and only while it is still waiting. */
-export async function cancelScheduled(id: string, owner: string | null): Promise<boolean> {
+export async function cancelScheduled(id: string, owner: string | null): Promise<{ send: ScheduledSend | null } | null> {
   await ensureMailSchema()
   const rows = owner === null
-    ? await db()`UPDATE mail_scheduled SET status = 'cancelled' WHERE id = ${id} AND status = 'pending' RETURNING id`
+    ? await db()`UPDATE mail_scheduled SET status = 'cancelled' WHERE id = ${id} AND status = 'pending' RETURNING id, payload`
     : await db()`
         UPDATE mail_scheduled SET status = 'cancelled'
         WHERE id = ${id} AND lower(owner) = ${owner.toLowerCase()} AND status = 'pending'
-        RETURNING id`
-  return rows.length > 0
+        RETURNING id, payload`
+  return rows.length ? { send: parse(rows[0].payload) } : null
 }
 
 /** The bookkeeping an immediate send does, so a delayed one lands in the same places. */

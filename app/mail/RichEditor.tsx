@@ -915,6 +915,8 @@ const TabKey = Extension.create<Record<string, never>, { memory: { at: number; m
   },
 })
 
+const PASTE_UNDO_MS = 6000
+
 const ComposerShortcuts = Extension.create({
   name: 'composerShortcuts',
   addKeyboardShortcuts() {
@@ -1046,6 +1048,10 @@ export default function RichEditor({
   const [replaceWith, setReplaceWith] = useState('')
   const [suggestion, setSuggestion] = useState<Suggestion | null>(null)
   const [wordCount, setWordCount] = useState(0)
+  const [pasted, setPasted] = useState(false)
+  const pastingRef = useRef(false)
+  const pastedTimer = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(pastedTimer.current), [])
   const [, setTick] = useState(0)
   const findInputRef = useRef<HTMLInputElement>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
@@ -1175,7 +1181,10 @@ export default function RichEditor({
         if (event.key === 'Escape') setSuggestion(null)
         return false
       },
-      handlePaste: (_view, event) => placeImages(Array.from(event.clipboardData?.files ?? [])),
+      handlePaste: (_view, event) => {
+        pastingRef.current = true
+        return placeImages(Array.from(event.clipboardData?.files ?? []))
+      },
       transformPastedHTML: pasted => (settingsRef.current.cleanPaste ? cleanPastedHtml(pasted) : pasted),
       handleClick: (_view, pos, event) => {
         const target = (event.target as HTMLElement | null)?.closest('[data-kind]') as HTMLElement | null
@@ -1187,6 +1196,10 @@ export default function RichEditor({
       },
     },
     onUpdate: ({ editor: instance }) => {
+      window.clearTimeout(pastedTimer.current)
+      setPasted(pastingRef.current)
+      if (pastingRef.current) pastedTimer.current = window.setTimeout(() => setPasted(false), PASTE_UNDO_MS)
+      pastingRef.current = false
       onChange(instance.getHTML())
       setWordCount(countWords(instance.state.doc.textContent))
     },
@@ -1367,6 +1380,23 @@ export default function RichEditor({
           </div>
         )}
         <EditorContent editor={editor} className={styles.rteContent} />
+        {pasted && (
+          <div className={styles.rtePasteUndo} role="status">
+            <span>Pasted</span>
+            <button
+              type="button"
+              className={styles.toastUndo}
+              onMouseDown={event => event.preventDefault()}
+              onClick={() => {
+                window.clearTimeout(pastedTimer.current)
+                setPasted(false)
+                editor.chain().focus().undo().run()
+              }}
+            >
+              Undo
+            </button>
+          </div>
+        )}
         {tools && settings.wordCount && !compact && <div className={styles.rteWordCount}>{wordCount} {wordCount === 1 ? 'word' : 'words'}</div>}
         {tools && panel && writing && onWritingChange && (
           <WritingPanel
