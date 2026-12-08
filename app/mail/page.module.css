@@ -26,6 +26,7 @@
   --nc-ink-4: #e6e6ee;
   --nc-line-1: #e4e4ec;
   --nc-line-2: #d3d3de;
+  --nc-field-line: #85819a;
   --nc-line-soft: rgba(20, 16, 40, 0.1);
   --nc-fg-1: #16121f;
   --nc-fg-2: #45414f;
@@ -57,6 +58,7 @@
   --nc-ink-4: #2A2A2A;
   --nc-line-1: #262626;
   --nc-line-2: #333333;
+  --nc-field-line: initial;
   --nc-line-soft: rgba(255, 255, 255, 0.09);
   --nc-fg-1: #F4F4F7;
   --nc-fg-2: #C6C4D0;
@@ -879,7 +881,7 @@
   gap: 8px;
   padding: 9px 12px;
   border-radius: 10px;
-  border: 1px solid var(--nc-line-1);
+  border: 1px solid var(--nc-field-line, var(--nc-line-1));
   background: var(--nc-ink-1);
   transition: border-color var(--dur-fast) var(--nc-ease-out);
 }
@@ -2048,7 +2050,7 @@
   flex-direction: column;
   gap: 6px;
   padding: 8px;
-  border: 1px solid var(--nc-line-1);
+  border: 1px solid var(--nc-field-line, var(--nc-line-1));
   border-radius: 12px;
   background: var(--nc-ink-1);
 }
@@ -2087,7 +2089,7 @@
   height: 42px;
   padding: 11px 14px;
   border-radius: 12px;
-  border: 1px solid var(--nc-line-1);
+  border: 1px solid var(--nc-field-line, var(--nc-line-1));
   background: var(--nc-ink-2);
   color: var(--nc-fg-1);
   font: 400 14px/1.5 var(--nc-font-sans);
@@ -2227,7 +2229,7 @@
   height: 28px;
   padding: 0 8px;
   gap: 6px;
-  border: 1px solid var(--nc-line-1);
+  border: 1px solid var(--nc-field-line, var(--nc-line-1));
   border-radius: 6px;
   background: var(--nc-ink-1);
   color: var(--nc-fg-1);
@@ -2922,7 +2924,7 @@
 }
 .toolSelect {
   background: var(--nc-ink-2);
-  border: 1px solid var(--nc-line-1);
+  border: 1px solid var(--nc-field-line, var(--nc-line-1));
   border-radius: 7px;
   color: var(--nc-fg-2);
   font: 500 12px/1 var(--nc-font-sans);
@@ -2940,7 +2942,7 @@
   align-items: center;
   gap: 8px;
   background: var(--nc-ink-2);
-  border: 1px solid var(--nc-line-1);
+  border: 1px solid var(--nc-field-line, var(--nc-line-1));
   border-radius: 8px;
   color: var(--nc-fg-2);
   font: 500 13px/1 var(--nc-font-sans);
@@ -3091,7 +3093,7 @@
   flex: 1;
   min-width: 0;
   background: var(--nc-ink-1);
-  border: 1px solid var(--nc-line-1);
+  border: 1px solid var(--nc-field-line, var(--nc-line-1));
   border-radius: 8px;
   color: var(--nc-fg-1);
   font: 500 13px/1.3 var(--nc-font-sans);
@@ -3851,7 +3853,7 @@
 .campaignField input,
 .campaignSelect {
   background: var(--nc-ink-2);
-  border: 1px solid var(--nc-line-1);
+  border: 1px solid var(--nc-field-line, var(--nc-line-1));
   border-radius: 9px;
   padding: 9px 12px;
   color: var(--nc-fg-1);
@@ -4109,7 +4111,7 @@
 .sendBtn:disabled { opacity: .45; cursor: not-allowed; }
 .delaySelect {
   background: var(--nc-ink-1);
-  border: 1px solid var(--nc-line-1);
+  border: 1px solid var(--nc-field-line, var(--nc-line-1));
   border-radius: 9px;
   color: var(--nc-fg-2);
   font: 500 13px/1 var(--nc-font-sans);
@@ -4118,7 +4120,7 @@
 }
 .datetime {
   background: var(--nc-ink-1);
-  border: 1px solid var(--nc-line-1);
+  border: 1px solid var(--nc-field-line, var(--nc-line-1));
   border-radius: 9px;
   color: var(--nc-fg-1);
   font: 500 13px/1 var(--nc-font-sans);
@@ -4526,7 +4528,7 @@
 .loginField input {
   min-height: 46px;
   background: var(--nc-ink-2);
-  border: 1px solid var(--nc-line-2);
+  border: 1px solid var(--nc-field-line, var(--nc-line-2));
   border-radius: var(--radius-control);
   padding: 12px 14px;
   color: var(--nc-fg-1);
@@ -5082,7 +5084,7 @@
 }
 .settingsField input, .settingsField textarea {
   background: var(--nc-ink-2);
-  border: 1px solid var(--nc-line-1);
+  border: 1px solid var(--nc-field-line, var(--nc-line-1));
   border-radius: 10px;
   padding: 11px 13px;
   color: var(--nc-fg-1);
@@ -5671,6 +5673,7 @@
   --nc-ink-4: #3E4655;
   --nc-line-1: #39414F;
   --nc-line-2: #4A5364;
+  --nc-field-line: initial;
   --nc-line-soft: rgba(255, 255, 255, 0.08);
   --nc-fg-1: #EEF1F6;
   --nc-fg-2: #C3CAD6;
@@ -5692,6 +5695,7 @@
   --nc-ink-4: #e6e6ee;
   --nc-line-1: #e4e4ec;
   --nc-line-2: #d3d3de;
+  --nc-field-line: #85819a;
   --nc-line-soft: rgba(20, 16, 40, 0.1);
   --nc-fg-1: #16121f;
   --nc-fg-2: #45414f;
@@ -5763,7 +5767,7 @@
   height: 34px;
   padding: 0 10px;
   border-radius: 8px;
-  border: 1px solid var(--nc-line-2);
+  border: 1px solid var(--nc-field-line, var(--nc-line-2));
   background: var(--nc-ink-3);
   color: var(--nc-fg-1);
   font-size: 13px;
@@ -5794,7 +5798,7 @@
   height: 38px;
   padding: 0 10px;
   border-radius: 8px;
-  border: 1px solid var(--nc-line-2);
+  border: 1px solid var(--nc-field-line, var(--nc-line-2));
   background: var(--nc-ink-3);
   color: var(--nc-fg-1);
   font-size: 13px;
@@ -5861,7 +5865,7 @@
   gap: 1px;
   height: 38px;
   padding: 0 10px;
-  border: 1px solid var(--nc-line-2);
+  border: 1px solid var(--nc-field-line, var(--nc-line-2));
   border-radius: 8px;
   background: var(--nc-ink-3);
   min-width: 0;
@@ -6589,7 +6593,7 @@
 .confirmInput {
   width: 100%;
   padding: 10px 12px;
-  border: 1px solid var(--nc-line-1);
+  border: 1px solid var(--nc-field-line, var(--nc-line-1));
   border-radius: 10px;
   background: var(--nc-ink-1);
   color: var(--nc-fg-1);
@@ -7312,7 +7316,7 @@
   width: 100%;
   margin-top: 16px;
   padding: 10px 12px;
-  border: 1px solid var(--nc-line-2);
+  border: 1px solid var(--nc-field-line, var(--nc-line-2));
   border-radius: 9px;
   background: var(--nc-ink-1);
   color: var(--nc-fg-1);
@@ -7564,7 +7568,7 @@
 .rtePopField input {
   width: 100%;
   padding: 7px 9px;
-  border: 1px solid var(--nc-line-1);
+  border: 1px solid var(--nc-field-line, var(--nc-line-1));
   border-radius: 8px;
   background: var(--nc-ink-1);
   color: var(--nc-fg-1);
@@ -8239,7 +8243,7 @@
 .fontRow { display: flex; align-items: center; gap: 10px; padding: 6px 0; font-size: 14px; }
 .fontRowHint { color: var(--nc-fg-4); font-size: 12px; margin-right: auto; }
 .fontAdd { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 6px; }
-.fontInput { flex: 1 1 160px; height: 34px; padding: 0 10px; border: 1px solid var(--nc-line-1); border-radius: 8px; background: var(--nc-ink-1); color: var(--nc-fg-1); font: 500 13px/1 var(--nc-font-sans); }
+.fontInput { flex: 1 1 160px; height: 34px; padding: 0 10px; border: 1px solid var(--nc-field-line, var(--nc-line-1)); border-radius: 8px; background: var(--nc-ink-1); color: var(--nc-fg-1); font: 500 13px/1 var(--nc-font-sans); }
 .fontUpload { height: 34px; display: inline-flex; align-items: center; padding: 0 12px; border: 1px solid var(--nc-line-1); border-radius: 8px; font: 500 13px/1 var(--nc-font-sans); color: var(--nc-fg-1); cursor: pointer; }
 
 .selectEditable { padding: 0 6px 0 8px; gap: 6px; }
@@ -8702,7 +8706,7 @@
   min-width: 0;
   height: 28px;
   padding: 0 8px;
-  border: 1px solid var(--nc-line-1);
+  border: 1px solid var(--nc-field-line, var(--nc-line-1));
   border-radius: 6px;
   background: var(--nc-ink-2);
   color: var(--nc-fg-1);
@@ -8760,7 +8764,7 @@
 .wpNumber, .wpInput {
   height: 28px;
   padding: 0 8px;
-  border: 1px solid var(--nc-line-1);
+  border: 1px solid var(--nc-field-line, var(--nc-line-1));
   border-radius: 6px;
   background: var(--nc-ink-1);
   color: var(--nc-fg-1);
@@ -8836,7 +8840,7 @@
   gap: 6px;
   height: 28px;
   padding: 0 8px;
-  border: 1px solid var(--nc-line-1);
+  border: 1px solid var(--nc-field-line, var(--nc-line-1));
   border-radius: 6px;
   background: var(--nc-ink-1);
   color: var(--nc-fg-1);
@@ -8964,7 +8968,7 @@
   gap: 8px;
   height: 36px;
   padding: 0 10px;
-  border: 1px solid var(--nc-line-2);
+  border: 1px solid var(--nc-field-line, var(--nc-line-2));
   border-radius: 8px;
   background: var(--nc-ink-3);
   color: var(--nc-fg-3);
