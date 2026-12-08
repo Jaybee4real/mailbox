@@ -122,6 +122,7 @@ const SCALE_MAX = 140
 const LIST_W_MIN = 280
 const LIST_W_MAX = 720
 const LIST_W_DEFAULT = 400
+const LIST_EASE_MS = 460
 const LS_LAYOUT_KEY = LS('layout')
 const ROLE_OPTIONS = [
   { value: 'member', label: 'Member' },
@@ -7030,6 +7031,14 @@ export default function DevMailPage() {
     trash: 'Trash',
   }
 
+  const readerIdle = !threadOpening && !openFailed && !selectedInbound && !selectedSent
+  const [settledIdle, setSettledIdle] = useState(readerIdle)
+  useEffect(() => {
+    if (settledIdle === readerIdle) return
+    const timer = window.setTimeout(() => setSettledIdle(readerIdle), LIST_EASE_MS)
+    return () => window.clearTimeout(timer)
+  }, [readerIdle, settledIdle])
+
   if (checking) return <AccessCheck />
 
   if (!isLoggedIn) {
@@ -9389,7 +9398,7 @@ export default function DevMailPage() {
 
   return (
     <div
-      className={styles.app}
+      className={`${styles.app} ${readerIdle ? styles.appListWide : ''} ${readerIdle !== settledIdle ? styles.appListEasing : ''}`}
       data-density={settings.density === 'relaxed' ? 'relaxed' : 'compact'}
       data-mail-theme={themePreview?.base ?? resolvedTheme}
       data-lenis-prevent
@@ -9402,7 +9411,7 @@ export default function DevMailPage() {
         ['--acting-offset' as string]: `${actingBarHeight}px`,
         ['--brand-mark' as string]: `url('${CLIENT_BRAND.chromeMarkUrl}')`,
         ['--mail-lead' as string]: String(readerSpacing),
-        ['--list-w' as string]: `${listWidth}px`,
+        ['--list-chosen' as string]: `${listWidth}px`,
       } as React.CSSProperties}
     >
       {actingAs && (

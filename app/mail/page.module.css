@@ -84,7 +84,7 @@
   top: var(--status-offset, 0px);
   display: grid;
   --rail-w: 236px;
-  --list-w: 400px;
+  --list-w: var(--list-chosen, 400px);
   /* Density, as a set of measurements the list and the reader read. */
   --row-pad: 9px 10px;
   --row-gap: 10px;
@@ -103,6 +103,18 @@
      the document default — black, which only looks deliberate on the light theme. */
   color: var(--nc-fg-1);
   background: var(--nc-ink-1);
+}
+@media (min-width: 1280px) {
+  .appListWide {
+    --list-w: max(var(--list-chosen, 400px), min(calc((100vw - var(--rail-w)) * 0.56), 860px));
+  }
+  .appListWide .listResize { display: none; }
+}
+.appListEasing {
+  transition: grid-template-columns 440ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .appListEasing { transition: none; }
 }
 .app:has(> .actingBar) {
   grid-template-rows: auto minmax(0, 1fr);
@@ -5181,7 +5193,7 @@
 
 /* ── Responsive ──────────────────────────────────────────── */
 @media (max-width: 1100px) {
-  .app { --rail-w: 200px; --list-w: 0px; grid-template-columns: var(--rail-w) 1fr; }
+  .app { --rail-w: 200px; grid-template-columns: var(--rail-w) 1fr; }
   .reader {
     display: flex;
     position: fixed;
@@ -5209,7 +5221,6 @@
 @media (max-width: 720px) {
   .app {
     --rail-w: 0px;
-    --list-w: 0px;
     grid-template-columns: 1fr;
     grid-template-rows: calc((100dvh - var(--status-offset, 0px)) / var(--ui-zoom, 1));
   }
@@ -8514,9 +8525,8 @@
   .composeHintKeys {
     display: none;
   }
-  /* The expanded composer takes its left edge from --list-w, and the chosen list width
-     is written onto .app as an inline variable — which outranks this breakpoint's zero.
-     So it opened 400px to the right of a 375px screen, wholly out of view. */
+  /* The expanded composer takes its left edge from --list-w, which still holds the
+     chosen list width here, so it opened 400px to the right of a 375px screen. */
   .composeExpanded {
     left: 0;
     right: 0;
