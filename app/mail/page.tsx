@@ -9,6 +9,7 @@ import LoginShell from './LoginShell'
 import { usePasskeyDevice } from './passkey-support'
 import { parseQuery, matchesQuery, serverSearchParams, splitForServer } from './search'
 import { useChoose, useConfirm, usePrompt } from './ConfirmDialog'
+import { matchContacts, mergeContacts, type BookContact } from './contact-book'
 import { subscribePush, unsubscribePush, useInstall, useNotifications } from './pwa'
 import { InstallGuide } from './InstallGuide'
 import RichEditor from './RichEditor'
@@ -375,6 +376,8 @@ type ComposeData = {
 type ParkedCompose = { key: string; data: ComposeData; attachments: Attachment[]; mailbox?: string; minimised: boolean }
 
 const DOCKED_COMPOSE_W = 700
+const CONTACT_BOOK_STALE_MS = 10 * 60_000
+const CONTACT_SUGGESTION_COUNT = 8
 const MAX_OPEN_COMPOSE = 2
 
 const composeHasRoom = () => typeof window !== 'undefined' && window.innerWidth >= DOCKED_COMPOSE_W * 2
@@ -1443,7 +1446,7 @@ function ChipField({
   const [text, setText] = useState('')
   const [suggestions, setSuggestions] = useState<Array<{ email: string; name: string | null }>>([])
   const [highlight, setHighlight] = useState(0)
-  const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const queryRef = useRef(0)
 
   const commit = (raw: string) => {
     const parts = raw.split(/[,;\s]+/).map(part => part.trim()).filter(Boolean)
@@ -1467,15 +1470,15 @@ function ChipField({
     setText(value)
     setHighlight(0)
     if (!suggest) return
-    window.clearTimeout(timerRef.current)
     if (!value.trim()) {
+      queryRef.current += 1
       setSuggestions([])
       return
     }
-    timerRef.current = setTimeout(async () => {
-      const results = await suggest(value.trim())
-      setSuggestions(results.filter(entry => !chips.includes(entry.email)).slice(0, 6))
-    }, 160)
+    const asked = ++queryRef.current
+    void suggest(value.trim()).then(results => {
+      if (asked === queryRef.current) setSuggestions(results.filter(entry => !chips.includes(entry.email)).slice(0, 6))
+    })
   }
 
   return (
@@ -4828,18 +4831,48 @@ export default function DevMailPage() {
     [selectedBulk, inboxEmails, isSentId, apiHeaders, refreshAll],
   )
 
+  const contactBook = useRef<{ contacts: BookContact[]; complete: boolean; loadedAt: number } | null>(null)
+  const contactBookLoad = useRef<Promise<void> | null>(null)
+  const loadContactBook = useCallback(() => {
+    contactBookLoad.current ??= fetch('/api/mail/contacts?all=1', { headers: apiHeaders() })
+      .then(response => response.json())
+      .then(data => {
+        if (data.ok) contactBook.current = { contacts: data.contacts, complete: Boolean(data.complete), loadedAt: Date.now() }
+      })
+      .catch(() => {})
+      .finally(() => {
+        contactBookLoad.current = null
+      })
+    return contactBookLoad.current
+  }, [apiHeaders])
+
   const suggestContacts = useCallback(
-    async (query: string): Promise<Array<{ email: string; name: string | null }>> => {
-      try {
-        const response = await fetch(`/api/mail/contacts?q=${encodeURIComponent(query)}`, { headers: apiHeaders() })
-        const data = await response.json()
-        return data.ok ? data.contacts : []
-      } catch {
-        return []
+    async (query: string): Promise<BookContact[]> => {
+      const searchServer = async () => {
+        try {
+          const response = await fetch(`/api/mail/contacts?q=${encodeURIComponent(query)}`, { headers: apiHeaders() })
+          const data = await response.json()
+          return (data.ok ? data.contacts : []) as BookContact[]
+        } catch {
+          return []
+        }
       }
+      const book = contactBook.current
+      if (!book) {
+        void loadContactBook()
+        return searchServer()
+      }
+      if (Date.now() - book.loadedAt > CONTACT_BOOK_STALE_MS) void loadContactBook()
+      const local = matchContacts(book.contacts, query, CONTACT_SUGGESTION_COUNT)
+      if (book.complete || local.length >= CONTACT_SUGGESTION_COUNT) return local
+      return mergeContacts(local, await searchServer(), CONTACT_SUGGESTION_COUNT)
     },
-    [apiHeaders],
+    [apiHeaders, loadContactBook],
   )
+
+  useEffect(() => {
+    if (isLoggedIn && (composeOpen || replyBar)) void loadContactBook()
+  }, [isLoggedIn, composeOpen, replyBar, loadContactBook])
 
   const saveSettings = useCallback(
     (next: MailSettings) => {
@@ -5670,6 +5703,7 @@ export default function DevMailPage() {
       }
       const snapshot = compose
       const sentAttachments = attachments
+      if (contactBook.current) contactBook.current.loadedAt = 0
       if (draftId) {
         deleteStashItem('draft', draftId, apiHeaders())
         setDrafts(current => current.filter(entry => entry.id !== draftId))

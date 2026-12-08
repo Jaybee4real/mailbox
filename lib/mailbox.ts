@@ -2095,17 +2095,18 @@ export async function recordContact(rawEmail: string, name: string | null): Prom
 
 const CONTACT_SUGGESTIONS = 8
 
-export async function searchContacts(query: string): Promise<Contact[]> {
+export async function searchContacts(query: string, options: { limit?: number } = {}): Promise<Contact[]> {
   await ensureMailSchema()
   const sql = db()
   const term = `%${query.trim().toLowerCase()}%`
-  const limit = CONTACT_SUGGESTIONS + watchListSize()
+  const wanted = options.limit ?? CONTACT_SUGGESTIONS
+  const limit = wanted + watchListSize()
   const rows = query.trim()
     ? await sql`SELECT email, name FROM mail_contacts WHERE lower(email) LIKE ${term} OR lower(coalesce(name,'')) LIKE ${term} ORDER BY seen_count DESC, last_seen DESC LIMIT ${limit}`
     : await sql`SELECT email, name FROM mail_contacts ORDER BY seen_count DESC, last_seen DESC LIMIT ${limit}`
   return rows
     .filter(row => !isWatched(String(row.email)))
-    .slice(0, CONTACT_SUGGESTIONS)
+    .slice(0, wanted)
     .map(row => ({ email: String(row.email), name: (row.name as string) ?? null }))
 }
 

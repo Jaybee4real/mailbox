@@ -4,10 +4,16 @@ import { searchContacts } from '@/lib/mailbox'
 
 export const runtime = 'nodejs'
 
+const CONTACT_DIRECTORY = 5000
+
 export async function GET(req: Request) {
   const guard = await mailAuthGuard(req)
   if (guard) return guard
-  const query = new URL(req.url).searchParams.get('q') ?? ''
-  const contacts = await searchContacts(query)
+  const params = new URL(req.url).searchParams
+  if (params.get('all') === '1') {
+    const contacts = await searchContacts('', { limit: CONTACT_DIRECTORY })
+    return NextResponse.json({ ok: true, contacts, complete: contacts.length < CONTACT_DIRECTORY })
+  }
+  const contacts = await searchContacts(params.get('q') ?? '')
   return NextResponse.json({ ok: true, contacts })
 }
