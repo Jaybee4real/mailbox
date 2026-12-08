@@ -6283,17 +6283,21 @@ export default function DevMailPage() {
   })
 
   // Our own messages in a conversation load their bodies lazily; a forward needs them all.
+  const fetchSentDetail = async (id: string): Promise<SentDetail | null> => {
+    const cached = detailCache[id]
+    if (cached) return cached
+    const data = await fetch(`/api/mail/emails/${encodeURIComponent(id)}`, { headers: apiHeaders() })
+      .then(response => response.json())
+      .catch(() => null)
+    if (!data?.ok) return null
+    const email = data.email as SentDetail
+    setDetailCache(cache => (cache[email.id] ? cache : { ...cache, [email.id]: email }))
+    return email
+  }
+
   const loadedSources = async (items: ThreadItem[]): Promise<ForwardSource[]> =>
     Promise.all(
-      items.map(async item => {
-        if (item.kind === 'inbound') return inboundSource(item.inbound)
-        const cached = detailCache[item.sent.id]
-        if (cached) return sentSource(item.sent, cached)
-        const data = await fetch(`/api/mail/emails/${encodeURIComponent(item.sent.id)}`, { headers: apiHeaders() })
-          .then(response => response.json())
-          .catch(() => null)
-        return sentSource(item.sent, data?.ok ? (data.email as SentDetail) : null)
-      }),
+      items.map(async item => (item.kind === 'inbound' ? inboundSource(item.inbound) : sentSource(item.sent, await fetchSentDetail(item.sent.id)))),
     )
 
   // A forward answers the conversation it came from, so it stays in that conversation
@@ -7862,9 +7866,9 @@ export default function DevMailPage() {
     )
   }
 
-  const printThreadItem = (item: ThreadItem) => {
+  const printThreadItem = async (item: ThreadItem) => {
     if (item.kind === 'sent') {
-      const detail = detailCache[item.sent.id]
+      const detail = await fetchSentDetail(item.sent.id)
       printMessage(item.sent.subject, detail?.from ?? item.sent.from, item.sent.createdAt, detail?.html ?? null, detail?.text ?? null, {
         to: item.sent.to,
         cc: detail?.cc ?? item.sent.cc,
@@ -7882,9 +7886,9 @@ export default function DevMailPage() {
     )
   }
 
-  const replyToThreadItem = (item: ThreadItem, everyone: boolean, items: ThreadItem[]) => {
+  const replyToThreadItem = async (item: ThreadItem, everyone: boolean, items: ThreadItem[]) => {
     if (item.kind === 'sent') {
-      replyToSent(item.sent, detailCache[item.sent.id] ?? null, everyone)
+      replyToSent(item.sent, await fetchSentDetail(item.sent.id), everyone)
       return
     }
     const message = item.inbound
@@ -7908,9 +7912,23 @@ export default function DevMailPage() {
     })
   }
 
+  const downloadThreadItem = async (item: ThreadItem) => {
+    if (item.kind === 'inbound') {
+      downloadEml(item.inbound)
+      return
+    }
+    const detail = await fetchSentDetail(item.sent.id)
+    downloadEml({
+      subject: item.sent.subject,
+      from: detail?.from ?? item.sent.from,
+      to: item.sent.to,
+      createdAt: item.sent.createdAt,
+      html: detail?.html ?? null,
+      text: detail?.text ?? null,
+    })
+  }
+
   const renderMessageActions = (item: ThreadItem, items: ThreadItem[]) => {
-    const mine = item.kind === 'sent'
-    const detail = mine ? detailCache[item.sent.id] : null
     const tool = (title: string, icon: React.ReactNode, onPress: () => void) => (
       <button
         type="button"
@@ -7929,7 +7947,7 @@ export default function DevMailPage() {
     const unreadFromHere = later.flatMap(entry => (entry.kind === 'inbound' ? [entry.inbound.id] : []))
     const compact: MenuAction[] = isPhone
       ? [
-          { key: 'reply-all', label: 'Reply all', icon: ICONS.replyAll, onSelect: () => replyToThreadItem(item, true, items) },
+          { key: 'reply-all', label: 'Reply all', icon: ICONS.replyAll, onSelect: () => void replyToThreadItem(item, true, items) },
           { key: 'forward', label: 'Forward', icon: ICONS.forward, onSelect: () => void forwardThreadMessage(items, item) },
         ]
       : []
@@ -7938,23 +7956,8 @@ export default function DevMailPage() {
       ...(items.length > 1
         ? [{ key: 'forward-all', label: 'Forward all', icon: ICONS.forward, onSelect: () => void forwardWholeThread(items) }]
         : []),
-      { key: 'print', label: 'Print', icon: ICONS.print, onSelect: () => printThreadItem(item) },
-      {
-        key: 'eml',
-        label: 'Download .eml',
-        icon: ICONS.download,
-        onSelect: () =>
-          item.kind === 'sent'
-            ? downloadEml({
-                subject: item.sent.subject,
-                from: detail?.from ?? item.sent.from,
-                to: item.sent.to,
-                createdAt: item.sent.createdAt,
-                html: detail?.html ?? null,
-                text: detail?.text ?? null,
-              })
-            : downloadEml(item.inbound),
-      },
+      { key: 'print', label: 'Print', icon: ICONS.print, onSelect: () => void printThreadItem(item) },
+      { key: 'eml', label: 'Download .eml', icon: ICONS.download, onSelect: () => void downloadThreadItem(item) },
       ...(unreadFromHere.length
         ? [{ key: 'unread', label: 'Mark unread from here', icon: ICONS.unread, onSelect: () => setInboundFlag(unreadFromHere, { read: false }) }]
         : []),
@@ -7969,8 +7972,8 @@ export default function DevMailPage() {
     ]
     return (
       <span className={styles.threadMsgActions}>
-        {tool('Reply', ICONS.reply, () => replyToThreadItem(item, false, items))}
-        {!isPhone && tool('Reply all', ICONS.replyAll, () => replyToThreadItem(item, true, items))}
+        {tool('Reply', ICONS.reply, () => void replyToThreadItem(item, false, items))}
+        {!isPhone && tool('Reply all', ICONS.replyAll, () => void replyToThreadItem(item, true, items))}
         {!isPhone && tool('Forward', ICONS.forward, () => void forwardThreadMessage(items, item))}
         <ActionMenu actions={more} label="More actions for this message" buttonClassName={`${styles.threadMsgTool} ${styles.threadMsgToolBtn}`} />
       </span>
@@ -8075,7 +8078,7 @@ export default function DevMailPage() {
               {ICONS.attach}
             </span>
           )}
-          {open && renderMessageActions(item, items)}
+          {renderMessageActions(item, items)}
           <span className={styles.threadMsgDate} title={new Date(when).toLocaleString()}>{formatStamp(when)}</span>
           {folds && <span className={styles.threadChevron} aria-hidden>{ICONS.chevron}</span>}
         </div>
