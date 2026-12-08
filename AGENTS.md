@@ -23,3 +23,8 @@ Decisions the owner has made (2026-11-05):
 Decisions the owner has made (2026-11-09):
 - **Large attachments**: a file over 20MB goes out as a download link, as before. Once the files riding along on a message come to more than 25MB together, every one of them goes out as a download link, not only the files past the limit as Gmail does. Vela refuses more than 28MB of attachments, so this keeps a send from failing after the files have uploaded.
 - **Filter rules**: the filter menu has a Show choice (All, Unread, Has attachments) that narrows the Inbox on the server, as Gmail's `is:unread` and `has:attachment` do. Rules can be Advanced; the DMARC report rule is one. Mail an advanced rule holds out never counts as unread in the Inbox (neither the badge nor the Filtered chip), but stays unread inside Filtered and is never marked read.
+
+Decisions the owner has made (2026-12-08):
+- **Forward** is on every message in a conversation, in Inbox and Sent. It forwards that one message and carries the earlier messages under it, folded behind "Show earlier messages". **Forward all** is a separate action that forwards every message in the conversation, each as its own forwarded block, oldest first, with all their files.
+- **A forward stays in its conversation**: it is sent with In-Reply-To pointing into the conversation it came from, so it shows as a new entry in that conversation, never as a standalone message.
+- **Actions**: each message's header line carries its own actions. Wherever more than five actions apply, the rest go behind a ⋮ menu, for one message and for the whole conversation.

@@ -4,6 +4,7 @@ import { Fragment, useCallback, useEffect, useEffectEvent, useMemo, useRef, useS
 import { extractUrls, inspectUrl, type LinkVerdict } from '@/lib/link-safety'
 import AttachmentLightbox, { ProgressiveImage, attachmentKind, formatSize, inlineUrl, thumbUrl, type PreviewItem } from './AttachmentLightbox'
 import AccessCheck from './AccessCheck'
+import ActionMenu, { type MenuAction } from './ActionMenu'
 import LoginShell from './LoginShell'
 import { usePasskeyDevice } from './passkey-support'
 import { parseQuery, matchesQuery, serverSearchParams, splitForServer } from './search'
@@ -313,6 +314,19 @@ type Attachment = {
 type ThreadItem =
   | { kind: 'inbound'; id: string; date: string; inbound: InboundEmail }
   | { kind: 'sent'; id: string; date: string; sent: SentEmail }
+
+type ForwardSource = {
+  id: string
+  kind: 'inbound' | 'sent'
+  subject: string
+  from: string
+  date: string
+  to: string[]
+  cc: string[]
+  html: string | null
+  text: string | null
+  images?: Record<string, string>
+}
 
 type MailEvent = {
   emailId: string
@@ -3956,6 +3970,38 @@ export default function DevMailPage() {
     [threadMembers, threadSentMembers],
   )
 
+  // The conversation a sent message belongs to: the inbound mail it answers or that
+  // answered it, and failing those, the chain of our own messages that answer each other.
+  const sentConversation = useCallback(
+    (sent: SentEmail): ThreadItem[] => {
+      const clean = (value?: string | null) => (value ?? '').replace(/[<>]/g, '').trim()
+      const replyTo = clean(sent.inReplyTo)
+      const anchor =
+        (replyTo && inboxEmails.find(entry => entry.id === replyTo || messageTokens(entry).includes(replyTo))) ||
+        (sent.providerId && inboxEmails.find(entry => messageTokens(entry).some(token => sesLocalPart(token) === sent.providerId)))
+      if (anchor) {
+        const items = unifiedThread(anchor.id)
+        if (items.some(item => item.id === sent.id)) return items
+      }
+      const byId = new Map(sentEmails.map(entry => [entry.id, entry]))
+      const rootOf = (entry: SentEmail): string => {
+        const seen = new Set<string>()
+        let current = entry
+        while (current.inReplyTo && byId.has(clean(current.inReplyTo)) && !seen.has(current.id)) {
+          seen.add(current.id)
+          current = byId.get(clean(current.inReplyTo))!
+        }
+        return current.id
+      }
+      const root = rootOf(sent)
+      return sentEmails
+        .filter(entry => !entry.trashed && rootOf(entry) === root)
+        .map(entry => ({ kind: 'sent' as const, id: entry.id, date: entry.createdAt, sent: entry }))
+        .sort((left, right) => new Date(left.date).getTime() - new Date(right.date).getTime())
+    },
+    [inboxEmails, sentEmails, unifiedThread],
+  )
+
   // Pull bodies for our own replies that are the newest message in a visible thread, so the
   // list preview can show the actual text instead of falling back to the subject.
   useEffect(() => {
@@ -5660,15 +5706,16 @@ export default function DevMailPage() {
         to: replyToList,
         cc: replyCc,
         bcc: replyBcc,
-        subject: target.subject.startsWith('Fwd:') ? target.subject : `Fwd: ${target.subject}`,
+        subject: forwardSubject(target.subject),
         markdown: quickReply,
         bodyHtml: richReply(),
         htmlSource: replyHtml,
         htmlDirty: replyHtmlDirty,
         useSignature: replySig,
-        quoteHtml: forwardQuote(target.subject, target.html, target.text),
+        quoteHtml: forwardWithHistory(inboundSource(target), earlierSources(target)),
         quoteImages: target.inlineImages,
         inlineParts: replyInline,
+        inReplyTo: headerValue(target, 'message-id') || target.id,
       }
     }
     const fallback = defaultReplyRecipients(entry)
@@ -5872,7 +5919,7 @@ export default function DevMailPage() {
   }
 
   const openReplySettings = (entry: InboundEmail) => {
-    if (replyBar === 'forward') forwardEmail(entry.subject, entry.html, entry.text, entry.id, 'inbound', entry.inlineImages)
+    if (replyBar === 'forward') forwardInbound(quickReplyTarget(entry))
     else replyAllTo(entry)
     const typed = quickReply.trim()
     if (typed) setCompose(data => ({ ...data, bodyHtml: markdownToHtml(typed) + data.bodyHtml, useSignature: replySig }))
@@ -5884,22 +5931,32 @@ export default function DevMailPage() {
    * send route will not accept — deliberately, so a caller cannot name any object in the
    * bucket — so the server copies them into the outgoing space first.
    */
-  const carryForwardAttachments = async (messageId: string, kind: 'inbound' | 'sent' = 'inbound', into: 'compose' | 'reply' = 'compose') => {
+  const carryForwardAttachments = async (
+    sources: Array<{ id: string; kind: 'inbound' | 'sent' }>,
+    into: 'compose' | 'reply' = 'compose',
+  ) => {
+    if (!sources.length) return
     setAttachmentsLoading(true)
     try {
-      const response = await fetch(
-        kind === 'sent'
-          ? `/api/mail/emails/${encodeURIComponent(messageId)}/attachments/forward`
-          : '/api/mail/inbox/attachments/forward',
-        {
-          method: 'POST',
-          headers: { ...apiHeaders(), 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id: messageId }),
-        },
+      const batches = await Promise.all(
+        sources.map(async source => {
+          const response = await fetch(
+            source.kind === 'sent'
+              ? `/api/mail/emails/${encodeURIComponent(source.id)}/attachments/forward`
+              : '/api/mail/inbox/attachments/forward',
+            {
+              method: 'POST',
+              headers: { ...apiHeaders(), 'Content-Type': 'application/json' },
+              body: JSON.stringify({ id: source.id }),
+            },
+          ).catch(() => null)
+          const data = await response?.json().catch(() => null)
+          if (!response?.ok || !data?.ok) return []
+          return (data.attachments ?? []) as Array<{ filename: string; size: number; key: string; contentType?: string; contentId?: string }>
+        }),
       )
-      const data = await response.json().catch(() => null)
-      if (!response.ok || !data?.ok || !data.attachments?.length) return
-      const carried = data.attachments as Array<{ filename: string; size: number; key: string; contentType?: string; contentId?: string }>
+      const carried = batches.flat()
+      if (!carried.length) return
       const inline = carried.filter((entry): entry is InlinePart => Boolean(entry.contentId))
       if (into === 'reply') setReplyInline(inline)
       else setCompose(current => ({ ...current, inlineParts: inline }))
@@ -5914,34 +5971,149 @@ export default function DevMailPage() {
             uid: `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
           })),
       )
-    } catch {
-      // The message still forwards; the files simply are not carried.
     } finally {
       setAttachmentsLoading(false)
     }
   }
 
-  // Carries the whole original mail (full HTML), not a stripped snippet.
-  const forwardQuote = (subject: string, html: string | null, text: string | null): string => {
-    if (html && html.trim()) {
-      const header = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:13px;color:#5A5170;border-left:3px solid ${CLIENT_BRAND.accent};padding:4px 0 4px 12px;margin:0 0 16px;">---------- Forwarded message ----------<br>Subject: ${escapeHtml(subject)}</div>`
-      return `${header}${html}`
+  const forwardBody = (source: ForwardSource, headOnly: boolean): string => {
+    if (source.html && source.html.trim()) {
+      return headOnly ? splitQuotedTail(source.html).head : source.html
     }
-    return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.65;color:#030712;">${inlineEmailStyles(markdownToHtml(`---\n\nForwarded message:\n\n${text ?? ''}`))}</div>`
+    const text = headOnly ? splitQuotedText(source.text ?? '').head : source.text ?? ''
+    return `<div style="white-space:pre-wrap;font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.65;color:#030712;">${escapeHtml(text)}</div>`
   }
 
-  const forwardEmail = (
-    subject: string,
-    html: string | null,
-    text: string | null,
-    messageId?: string,
-    kind: 'inbound' | 'sent' = 'inbound',
-    images?: Record<string, string>,
-  ) => {
-    const fwSubject = subject.startsWith('Fwd:') ? subject : `Fwd: ${subject}`
-    openCompose({ subject: fwSubject, quoteHtml: forwardQuote(subject, html, text), quoteImages: images })
+  // Carries the whole original mail (full HTML), not a stripped snippet.
+  const forwardQuote = (source: ForwardSource, history = '', headOnly = false): string => {
+    const cc = source.cc.length ? `<br>Cc: ${escapeHtml(source.cc.join(', '))}` : ''
+    const header = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:13px;color:#5A5170;border-left:3px solid ${CLIENT_BRAND.accent};padding:4px 0 4px 12px;margin:0 0 16px;">---------- Forwarded message ----------<br>From: ${escapeHtml(source.from)}<br>Date: ${escapeHtml(new Date(source.date).toLocaleString())}<br>Subject: ${escapeHtml(source.subject)}<br>To: ${escapeHtml(source.to.join(', '))}${cc}</div>`
+    return `${header}${forwardBody(source, headOnly)}${history}`
+  }
+
+  // The messages before the forwarded one, folded the way a reply carries them, so the
+  // reader's "Show earlier messages" opens them.
+  const historyQuote = (earlier: ForwardSource[]): string => {
+    if (!earlier.length) return ''
+    const blocks = [...earlier]
+      .reverse()
+      .map(source => `<div>On ${escapeHtml(new Date(source.date).toLocaleString())}, ${escapeHtml(source.from)} wrote:</div><blockquote class="gmail_quote" style="margin:0 0 0 .8ex;border-left:1px solid #ccc;padding-left:1ex">${forwardBody(source, true)}</blockquote>`)
+      .join('')
+    return `<div class="gmail_quote_container">${blocks}</div>`
+  }
+
+  const forwardSubject = (subject: string) => (/^\s*fwd?:/i.test(subject) ? subject : `Fwd: ${subject}`)
+
+  const forwardWithHistory = (source: ForwardSource, earlier: ForwardSource[]): string => {
+    const carriesHistory = source.html?.trim()
+      ? splitQuotedTail(source.html).tail !== null
+      : splitQuotedText(source.text ?? '').tail !== null
+    return forwardQuote(source, carriesHistory ? '' : historyQuote(earlier))
+  }
+
+  const forwardEmail = (source: ForwardSource, earlier: ForwardSource[] = [], inReplyTo?: string) => {
+    openCompose({
+      subject: forwardSubject(source.subject),
+      quoteHtml: forwardWithHistory(source, earlier),
+      quoteImages: { ...Object.assign({}, ...earlier.map(entry => entry.images ?? {})), ...(source.images ?? {}) },
+      inReplyTo,
+    })
     // After openCompose, which clears the list the files are about to go into.
-    if (messageId) void carryForwardAttachments(messageId, kind)
+    void carryForwardAttachments([{ id: source.id, kind: source.kind }])
+  }
+
+  // Every message in the conversation, each as its own forwarded block, oldest first.
+  const forwardAll = (sources: ForwardSource[], inReplyTo?: string) => {
+    if (!sources.length) return
+    const latest = sources[sources.length - 1]
+    openCompose({
+      subject: forwardSubject(latest.subject),
+      quoteHtml: sources.map(source => forwardQuote(source, '', true)).join('<br>'),
+      quoteImages: Object.assign({}, ...sources.map(entry => entry.images ?? {})),
+      inReplyTo,
+    })
+    void carryForwardAttachments(sources.map(source => ({ id: source.id, kind: source.kind })))
+  }
+
+  const inboundSource = (message: InboundEmail): ForwardSource => ({
+    id: message.id,
+    kind: 'inbound',
+    subject: message.subject,
+    from: message.from,
+    date: message.receivedAt,
+    to: message.to,
+    cc: message.cc ?? [],
+    html: message.html,
+    text: message.text,
+    images: message.inlineImages,
+  })
+
+  const sentSource = (sent: SentEmail, detail?: SentDetail | null): ForwardSource => ({
+    id: sent.id,
+    kind: 'sent',
+    subject: sent.subject,
+    from: detail?.from ?? sent.from,
+    date: sent.createdAt,
+    to: sent.to,
+    cc: detail?.cc ?? sent.cc ?? [],
+    html: detail?.html ?? null,
+    text: detail?.text ?? null,
+    images: detail?.inlineImages,
+  })
+
+  // Our own messages in a conversation load their bodies lazily; a forward needs them all.
+  const loadedSources = async (items: ThreadItem[]): Promise<ForwardSource[]> =>
+    Promise.all(
+      items.map(async item => {
+        if (item.kind === 'inbound') return inboundSource(item.inbound)
+        const cached = detailCache[item.sent.id]
+        if (cached) return sentSource(item.sent, cached)
+        const data = await fetch(`/api/mail/emails/${encodeURIComponent(item.sent.id)}`, { headers: apiHeaders() })
+          .then(response => response.json())
+          .catch(() => null)
+        return sentSource(item.sent, data?.ok ? (data.email as SentDetail) : null)
+      }),
+    )
+
+  // A forward answers the conversation it came from, so it stays in that conversation
+  // instead of appearing on its own.
+  const conversationReplyId = (items: ThreadItem[], target: ThreadItem): string | undefined => {
+    if (target.kind === 'inbound') return headerValue(target.inbound, 'message-id') || target.inbound.id
+    if (target.sent.inReplyTo) return target.sent.inReplyTo
+    const lastInbound = [...items].reverse().find(item => item.kind === 'inbound')
+    if (lastInbound?.kind === 'inbound') return headerValue(lastInbound.inbound, 'message-id') || lastInbound.inbound.id
+    return target.sent.id
+  }
+
+  const forwardThreadMessage = async (items: ThreadItem[], target: ThreadItem) => {
+    const index = Math.max(0, items.findIndex(item => item.id === target.id))
+    const sources = await loadedSources(items.slice(0, index + 1))
+    forwardEmail(sources[sources.length - 1], sources.slice(0, -1), conversationReplyId(items, target))
+  }
+
+  const earlierSources = (target: InboundEmail): ForwardSource[] => {
+    const items = unifiedThread(target.id)
+    const index = items.findIndex(item => item.id === target.id)
+    return items
+      .slice(0, Math.max(0, index))
+      .map(item => (item.kind === 'inbound' ? inboundSource(item.inbound) : sentSource(item.sent, detailCache[item.sent.id])))
+  }
+
+  const forwardInbound = (target: InboundEmail) => {
+    const items = unifiedThread(target.id)
+    const item = items.find(entry => entry.id === target.id) ?? { kind: 'inbound' as const, id: target.id, date: target.receivedAt, inbound: target }
+    void forwardThreadMessage(items.length ? items : [item], item)
+  }
+
+  const forwardSentMessage = (sent: SentEmail) => {
+    const items = sentConversation(sent)
+    const item = items.find(entry => entry.id === sent.id) ?? { kind: 'sent' as const, id: sent.id, date: sent.createdAt, sent }
+    void forwardThreadMessage(items.length ? items : [item], item)
+  }
+
+  const forwardWholeThread = async (items: ThreadItem[]) => {
+    if (!items.length) return
+    forwardAll(await loadedSources(items), conversationReplyId(items, items[items.length - 1]))
   }
 
   const checkedRecipients = useRef(new Set<string>())
@@ -5979,12 +6151,12 @@ export default function DevMailPage() {
       bcc: sent.bcc.map(parseAddress),
       subject: sent.subject,
       bodyHtml: `<p>Sending this again with the ${missing} missing from my earlier email.</p>`,
-      quoteHtml: sent.html ?? forwardQuote(sent.subject, null, sent.text),
+      quoteHtml: sent.html ?? forwardQuote(sentSource(sent, sent)),
       quoteImages: sent.inlineImages,
       useSignature: false,
       inReplyTo: sent.id,
     })
-    void carryForwardAttachments(sent.id, 'sent')
+    void carryForwardAttachments([{ id: sent.id, kind: 'sent' }])
   }
   const openResend = useEffectEvent((resendId: string) => {
     fetch(`/api/mail/emails/${encodeURIComponent(resendId)}`, { headers: apiHeaders() })
@@ -6023,7 +6195,7 @@ export default function DevMailPage() {
     setReplyToList([])
     setReplyCc([])
     setReplyRecipsEdited(kind === 'forward')
-    if (kind === 'forward') void carryForwardAttachments(entry.id, 'inbound', 'reply')
+    if (kind === 'forward') void carryForwardAttachments([{ id: quickReplyTarget(entry).id, kind: 'inbound' }], 'reply')
   }
 
   const startReply = (entry: InboundEmail, kind: 'reply' | 'all' | 'forward') => {
@@ -6036,7 +6208,7 @@ export default function DevMailPage() {
     if (settings.replyStyle === 'mini') return openReplyBar(entry, kind)
     if (kind === 'reply') replyTo(entry)
     else if (kind === 'all') replyAllTo(entry)
-    else forwardEmail(entry.subject, entry.html, entry.text, entry.id, 'inbound', entry.inlineImages)
+    else forwardInbound(quickReplyTarget(entry))
   }
 
   const printMessage = (subject: string, from: string, when: string, html: string | null, text: string | null, recipients: { to?: string[]; cc?: string[] } = {}) => {
@@ -6172,7 +6344,7 @@ export default function DevMailPage() {
         if (event.key === 'a') { event.preventDefault(); replyToSent(selectedSent, selectedDetail, true); return }
         if (event.key === 'f') {
           event.preventDefault()
-          forwardEmail(selectedSent.subject, selectedDetail?.html ?? null, selectedDetail?.text ?? null, selectedSent.id, 'sent', selectedDetail?.inlineImages)
+          forwardSentMessage(selectedSent)
           return
         }
       }
@@ -7464,8 +7636,123 @@ export default function DevMailPage() {
     )
   }
 
+  const printThreadItem = (item: ThreadItem) => {
+    if (item.kind === 'sent') {
+      const detail = detailCache[item.sent.id]
+      printMessage(item.sent.subject, detail?.from ?? item.sent.from, item.sent.createdAt, detail?.html ?? null, detail?.text ?? null, {
+        to: item.sent.to,
+        cc: detail?.cc ?? item.sent.cc,
+      })
+      return
+    }
+    const message = item.inbound
+    printMessage(
+      message.subject,
+      message.from,
+      message.receivedAt,
+      message.html && resolveInlineImages(message.html, message.inlineImages, window.location.origin),
+      message.text,
+      { to: message.to, cc: message.cc },
+    )
+  }
+
+  const replyToThreadItem = (item: ThreadItem, everyone: boolean, items: ThreadItem[]) => {
+    if (item.kind === 'sent') {
+      replyToSent(item.sent, detailCache[item.sent.id] ?? null, everyone)
+      return
+    }
+    const message = item.inbound
+    const latestInbound = [...items].reverse().find(entry => entry.kind === 'inbound')
+    if (latestInbound?.id === message.id) {
+      startReply(message, everyone ? 'all' : 'reply')
+      return
+    }
+    if (!everyone) {
+      replyTo(message)
+      return
+    }
+    const { to, cc } = replyAllFor(message, ownAddresses(message))
+    openCompose({
+      to,
+      cc,
+      subject: message.subject.startsWith('Re:') ? message.subject : `Re: ${message.subject}`,
+      quoteHtml: quoteBlock(message.from, message.receivedAt, message.html, message.text),
+      useSignature: true,
+      inReplyTo: headerValue(message, 'message-id') || message.id,
+    })
+  }
+
+  const renderMessageActions = (item: ThreadItem, items: ThreadItem[]) => {
+    const mine = item.kind === 'sent'
+    const detail = mine ? detailCache[item.sent.id] : null
+    const tool = (title: string, icon: React.ReactNode, onPress: () => void) => (
+      <button
+        type="button"
+        className={`${styles.threadMsgTool} ${styles.threadMsgToolBtn}`}
+        title={title}
+        aria-label={title}
+        onClick={event => {
+          event.stopPropagation()
+          onPress()
+        }}
+      >
+        {icon}
+      </button>
+    )
+    const later = items.slice(items.findIndex(entry => entry.id === item.id))
+    const unreadFromHere = later.flatMap(entry => (entry.kind === 'inbound' ? [entry.inbound.id] : []))
+    const compact: MenuAction[] = isPhone
+      ? [
+          { key: 'reply-all', label: 'Reply all', icon: ICONS.replyAll, onSelect: () => replyToThreadItem(item, true, items) },
+          { key: 'forward', label: 'Forward', icon: ICONS.forward, onSelect: () => void forwardThreadMessage(items, item) },
+        ]
+      : []
+    const more: MenuAction[] = [
+      ...compact,
+      ...(items.length > 1
+        ? [{ key: 'forward-all', label: 'Forward all', icon: ICONS.forward, onSelect: () => void forwardWholeThread(items) }]
+        : []),
+      { key: 'print', label: 'Print', icon: ICONS.print, onSelect: () => printThreadItem(item) },
+      {
+        key: 'eml',
+        label: 'Download .eml',
+        icon: ICONS.download,
+        onSelect: () =>
+          item.kind === 'sent'
+            ? downloadEml({
+                subject: item.sent.subject,
+                from: detail?.from ?? item.sent.from,
+                to: item.sent.to,
+                createdAt: item.sent.createdAt,
+                html: detail?.html ?? null,
+                text: detail?.text ?? null,
+              })
+            : downloadEml(item.inbound),
+      },
+      ...(unreadFromHere.length
+        ? [{ key: 'unread', label: 'Mark unread from here', icon: ICONS.unread, onSelect: () => setInboundFlag(unreadFromHere, { read: false }) }]
+        : []),
+      {
+        key: 'delete',
+        label: 'Delete this message',
+        icon: ICONS.trash,
+        danger: true,
+        onSelect: () =>
+          item.kind === 'sent' ? setSentFlag([item.sent.id], { trashed: true }) : setInboundFlag([item.inbound.id], { trashed: true }),
+      },
+    ]
+    return (
+      <span className={styles.threadMsgActions}>
+        {tool('Reply', ICONS.reply, () => replyToThreadItem(item, false, items))}
+        {!isPhone && tool('Reply all', ICONS.replyAll, () => replyToThreadItem(item, true, items))}
+        {!isPhone && tool('Forward', ICONS.forward, () => void forwardThreadMessage(items, item))}
+        <ActionMenu actions={more} label="More actions for this message" buttonClassName={`${styles.threadMsgTool} ${styles.threadMsgToolBtn}`} />
+      </span>
+    )
+  }
+
   // One message in a conversation (inbound or our sent reply) — shared by list + bubble layouts.
-  const renderThreadMessage = (item: ThreadItem, open: boolean, layout: 'list' | 'bubbles') => {
+  const renderThreadMessage = (item: ThreadItem, open: boolean, layout: 'list' | 'bubbles', items: ThreadItem[]) => {
     const mine = item.kind === 'sent'
     const from = mine ? 'You' : parseAddress(item.inbound.from)
     const initial = (mine ? 'N' : parseAddress(item.inbound.from)[0] ?? '?').toUpperCase()
@@ -7486,6 +7773,13 @@ export default function DevMailPage() {
       recips.bcc.length ? `bcc ${recips.bcc.join(', ')}` : '',
     ].filter(Boolean).join('  ·  ')
     const detailsOpen = msgDetails.has(item.id)
+    const toggleMsgDetails = () =>
+      setMsgDetails(current => {
+        const next = new Set(current)
+        if (next.has(item.id)) next.delete(item.id)
+        else next.add(item.id)
+        return next
+      })
     const hasAttach = mine ? (detail?.attachments?.length ?? 0) > 0 : inboundFileList(item.inbound).length > 0
     const folds = !messagesAlwaysOpen || layout === 'bubbles'
     const shellClass =
@@ -7528,7 +7822,13 @@ export default function DevMailPage() {
             </span>
             {!open && <Ticker className={styles.threadMsgSnippet} enabled={tickerOn('threadSnippet')}>{snippet}</Ticker>}
             {open && layout !== 'bubbles' && (
-              <span className={styles.threadMsgRecips}>
+              <span
+                className={`${styles.threadMsgRecips} ${styles.recipsToggle}`}
+                onClick={event => {
+                  event.stopPropagation()
+                  toggleMsgDetails()
+                }}
+              >
                 <Ticker className={styles.threadMsgRecipsText} enabled={tickerOn('readerTo')}>{recipsLine}</Ticker>
                 <button
                   type="button"
@@ -7536,12 +7836,7 @@ export default function DevMailPage() {
                   aria-expanded={detailsOpen}
                   onClick={event => {
                     event.stopPropagation()
-                    setMsgDetails(current => {
-                      const next = new Set(current)
-                      if (next.has(item.id)) next.delete(item.id)
-                      else next.add(item.id)
-                      return next
-                    })
+                    toggleMsgDetails()
                   }}
                 >
                   {detailsOpen ? 'Hide details' : 'Details'}
@@ -7554,40 +7849,7 @@ export default function DevMailPage() {
               {ICONS.attach}
             </span>
           )}
-          {/* Printing one message out of a conversation, which is how a claim or a renewal
-              gets filed. */}
-          {open && (
-          <button
-            type="button"
-            className={`${styles.threadMsgTool} ${styles.threadMsgToolBtn}`}
-            title="Print this message"
-            aria-label="Print this message"
-            onClick={event => {
-              event.stopPropagation()
-              if (mine) {
-                printMessage(
-                  item.sent.subject,
-                  detail?.from ?? item.sent.from,
-                  item.sent.createdAt,
-                  detail?.html ?? null,
-                  detail?.text ?? null,
-                  { to: item.sent.to, cc: detail?.cc ?? item.sent.cc },
-                )
-              } else {
-                printMessage(
-                  item.inbound.subject,
-                  item.inbound.from,
-                  item.inbound.receivedAt,
-                  item.inbound.html && resolveInlineImages(item.inbound.html, item.inbound.inlineImages, window.location.origin),
-                  item.inbound.text,
-                  { to: item.inbound.to, cc: item.inbound.cc },
-                )
-              }
-            }}
-          >
-            {ICONS.print}
-          </button>
-          )}
+          {open && renderMessageActions(item, items)}
           <span className={styles.threadMsgDate} title={new Date(when).toLocaleString()}>{formatStamp(when)}</span>
           {folds && <span className={styles.threadChevron} aria-hidden>{ICONS.chevron}</span>}
         </div>
@@ -7610,7 +7872,10 @@ export default function DevMailPage() {
               mine && !detail ? (
                 <div className={styles.threadPending}>{sentDetailFailed.has(item.sent.id) ? 'This message could not be loaded.' : 'Loading message…'}</div>
               ) : (
-                renderBubbleBody(mine ? detail?.html ?? null : item.inbound.html, mine ? detail?.text ?? null : item.inbound.text)
+                <>
+                  {mine ? renderSentAttachments(item.sent) : renderInboundAttachments(item.inbound)}
+                  {renderBubbleBody(mine ? detail?.html ?? null : item.inbound.html, mine ? detail?.text ?? null : item.inbound.text)}
+                </>
               )
             ) : mine ? (
               <>
@@ -7711,7 +7976,7 @@ export default function DevMailPage() {
               <div className={styles.avatar}>{(parseAddress(headline.from)[0] ?? '?').toUpperCase()}</div>
               <div className={styles.readerMetaText}>
                 <Ticker className={`${styles.readerFrom} ${styles.tickerBlock}`} enabled={tickerOn('readerFrom')}>{headline.from}</Ticker>
-                <span className={styles.threadMsgRecips}>
+                <span className={`${styles.threadMsgRecips} ${styles.recipsToggle}`} onClick={() => setShowFullHeaders(open => !open)}>
                   <Ticker className={styles.threadMsgRecipsText} enabled={tickerOn('readerTo')}>
                     {[
                       `to ${headline.to.join(', ') || 'you'}`,
@@ -7719,7 +7984,14 @@ export default function DevMailPage() {
                       headline.bcc.length ? `bcc ${headline.bcc.join(', ')}` : '',
                     ].filter(Boolean).join('  ·  ')}
                   </Ticker>
-                  <button className={styles.threadMsgDetails} aria-expanded={showFullHeaders} onClick={() => setShowFullHeaders(open => !open)}>
+                  <button
+                    className={styles.threadMsgDetails}
+                    aria-expanded={showFullHeaders}
+                    onClick={event => {
+                      event.stopPropagation()
+                      setShowFullHeaders(open => !open)
+                    }}
+                  >
                     {showFullHeaders ? 'Hide details' : 'Details'}
                   </button>
                 </span>
@@ -7911,12 +8183,23 @@ export default function DevMailPage() {
                 {ICONS.trash}
               </button>
             )}
-            <button className={styles.iconBtn} title="Print" onClick={() => printMessage(inbound.subject, inbound.from, inbound.receivedAt, inbound.html && resolveInlineImages(inbound.html, inbound.inlineImages, window.location.origin), inbound.text, { to: inbound.to, cc: inbound.cc })}>
-              {ICONS.print}
-            </button>
-            <button className={styles.iconBtn} title="Download .eml" onClick={() => downloadEml(inbound)}>
-              {ICONS.download}
-            </button>
+            <ActionMenu
+              label="More actions for this conversation"
+              buttonClassName={styles.iconBtn}
+              actions={[
+                ...(isThread
+                  ? [{ key: 'forward-all', label: 'Forward all', icon: ICONS.forward, onSelect: () => void forwardWholeThread(unified) }]
+                  : []),
+                {
+                  key: 'print',
+                  label: 'Print',
+                  icon: ICONS.print,
+                  onSelect: () =>
+                    printMessage(inbound.subject, inbound.from, inbound.receivedAt, inbound.html && resolveInlineImages(inbound.html, inbound.inlineImages, window.location.origin), inbound.text, { to: inbound.to, cc: inbound.cc }),
+                },
+                { key: 'eml', label: 'Download .eml', icon: ICONS.download, onSelect: () => downloadEml(inbound) },
+              ]}
+            />
           </div>
           <div className={styles.readerModeBar}>
             <div className={styles.readerModeTabs}>
@@ -7977,7 +8260,7 @@ export default function DevMailPage() {
             <div className={readerLayout === 'bubbles' ? styles.bubbles : styles.thread}>
               {/* Bubbles stay chronological — a chat reads oldest to newest. */}
               {(readerLayout === 'bubbles' || threadOrder === 'oldest' ? unified : [...unified].reverse()).map(item =>
-                renderThreadMessage(item, messagesAlwaysOpen || threadExpanded.has(item.id), readerLayout),
+                renderThreadMessage(item, messagesAlwaysOpen || threadExpanded.has(item.id), readerLayout, unified),
               )}
             </div>
           ) : (
@@ -8511,7 +8794,7 @@ export default function DevMailPage() {
                 )}
                 <button
                   className={styles.actionBtn}
-                  onClick={() => forwardEmail(selectedSent.subject, selectedDetail?.html ?? null, selectedDetail?.text ?? null, selectedSent.id, 'sent', selectedDetail?.inlineImages)}
+                  onClick={() => forwardSentMessage(selectedSent)}
                 >
                   {ICONS.forward} Forward
                 </button>

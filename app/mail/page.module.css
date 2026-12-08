@@ -1063,6 +1063,23 @@
   color: var(--nc-fg-3);
   white-space: nowrap;
 }
+.floatingMenu {
+  position: fixed;
+  z-index: 500;
+}
+.menuItemIcon {
+  justify-content: flex-start;
+  gap: 10px;
+  white-space: nowrap;
+}
+.menuItemIcon svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  color: var(--nc-fg-3);
+}
+.menuItemDanger,
+.menuItemDanger svg { color: var(--nc-danger); }
 
 /* One band, moved to whichever row is being dragged, rather than a wrapper per row: the
    rows are staggered on entry by :nth-child and wrapping them would reset every one of
@@ -7811,6 +7828,14 @@
 }
 .threadMsgTool svg { width: 15px; height: 15px; }
 .threadMsgToolBtn { cursor: pointer; }
+.recipsToggle { cursor: pointer; }
+.recipsToggle:hover .threadMsgRecipsText { color: var(--nc-fg-1); }
+.threadMsgActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
 .threadMsgToolBtn:hover { color: var(--nc-violet-500); border-color: var(--nc-violet-500); }
 .threadMsg { position: relative; }
 
