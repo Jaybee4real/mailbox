@@ -29,8 +29,8 @@
   --nc-line-soft: rgba(20, 16, 40, 0.1);
   --nc-fg-1: #16121f;
   --nc-fg-2: #45414f;
-  --nc-fg-3: #6e6a7c;
-  --nc-fg-4: #9a96a6;
+  --nc-fg-3: #5f5b6d;
+  --nc-fg-4: #67637a;
   --nc-violet-200: #ddd6fe;
   --nc-violet-300: #c4b5fd;
   --nc-violet-400: #a78bfa;
@@ -39,6 +39,8 @@
   --nc-violet-700: #4c1d95;
   --nc-violet-800: #36106e;
   --nc-violet-900: #240a4d;
+  --nc-accent-fg: #5b21b6;
+  --nc-accent-fg-2: #6d28d9;
   --nc-warn: #8A5300;
   --nc-danger: #C0261F;
   --nc-danger-soft: #A81C16;
@@ -46,6 +48,8 @@
 }
 
 .app {
+  --nc-accent-fg: var(--nc-violet-200);
+  --nc-accent-fg-2: var(--nc-violet-300);
   --nc-ink-0: #000000;
   --nc-ink-1: #0A0A0A;
   --nc-ink-2: #141414;
@@ -847,7 +851,7 @@
 .filterChip svg { width: 13px; height: 13px; }
 .filterChip:hover { color: var(--nc-fg-1); border-color: var(--nc-line-2); }
 .filterChipOn {
-  color: var(--nc-violet-200);
+  color: var(--nc-accent-fg);
   border-color: var(--nc-violet-500);
   background: rgba(110, 66, 201, .14);
 }
@@ -1273,7 +1277,7 @@
   align-items: center;
   justify-content: center;
   font: 700 13px/1 var(--nc-font-display);
-  color: var(--nc-violet-200);
+  color: var(--nc-accent-fg);
   flex-shrink: 0;
 }
 .itemBody { flex: 1; min-width: 0; }
@@ -1352,7 +1356,7 @@
 .chipScheduled { color: var(--nc-warn); border-color: color-mix(in srgb, var(--nc-warn) 30%, transparent); }
 .chipDelivered { color: var(--nc-success); border-color: rgba(52,211,153,.3); }
 .chipBounced { color: var(--nc-danger); border-color: color-mix(in srgb, var(--nc-danger) 30%, transparent); }
-.chipDraft { color: var(--nc-violet-200); border-color: rgba(165,120,255,.3); }
+.chipDraft { color: var(--nc-accent-fg); border-color: rgba(165,120,255,.3); }
 .chipAuto { color: var(--nc-fg-3); border-color: var(--nc-line-2); }
 
 /* Copied-in notice. The brand accent carries it, darkened to 70%: white on pulsar's own
@@ -1686,10 +1690,10 @@
   background: var(--nc-ink-2);
   font-family: var(--nc-font-mono);
   font-size: 12px;
-  color: var(--nc-violet-200);
+  color: var(--nc-accent-fg);
   transition: border-color var(--dur-fast) var(--nc-ease-out), color var(--dur-fast) var(--nc-ease-out);
 }
-.attachDownload:hover { border-color: var(--nc-violet-400); color: var(--nc-violet-300); }
+.attachDownload:hover { border-color: var(--nc-violet-400); color: var(--nc-accent-fg-2); }
 
 .readerBodyWrap {
   position: relative;
@@ -2697,7 +2701,7 @@
 .dropVeilInner svg { width: 16px; height: 16px; flex-shrink: 0; }
 .dropVeilOver .dropVeilInner {
   border: 1px solid var(--nc-violet-400);
-  color: var(--nc-violet-200);
+  color: var(--nc-accent-fg);
 }
 .fieldRow {
   display: flex;
@@ -2728,7 +2732,7 @@
   flex-shrink: 0;
   border: 1px solid var(--nc-line-2);
   background: var(--nc-ink-2);
-  color: var(--nc-violet-200);
+  color: var(--nc-accent-fg);
   font: 600 11px/1 var(--nc-font-mono);
   letter-spacing: .04em;
   cursor: pointer;
@@ -2990,7 +2994,7 @@
   transition: background-color var(--dur-fast) var(--nc-ease-out), color var(--dur-fast) var(--nc-ease-out);
 }
 .selectOption:hover { background: var(--nc-ink-3); color: var(--nc-fg-1); }
-.selectOptionOn { background: var(--nc-ink-4); color: var(--nc-violet-200); }
+.selectOptionOn { background: var(--nc-ink-4); color: var(--nc-accent-fg); }
 
 .toolbar .selectBtn { padding: 7px 10px; font-size: 12px; }
 .selectBtn.rteSelect { font-size: 11.5px; }
@@ -3098,7 +3102,7 @@
 .tplSaveBtn:disabled { opacity: .4; cursor: not-allowed; }
 .toolToggleOn {
   background: var(--nc-ink-4);
-  color: var(--nc-violet-200);
+  color: var(--nc-accent-fg);
 }
 .modeTabs {
   margin-left: auto;
@@ -3223,7 +3227,7 @@
 }
 .labelCheck {
   margin-left: auto;
-  color: var(--nc-violet-300);
+  color: var(--nc-accent-fg-2);
   font-weight: 700;
 }
 
@@ -3670,12 +3674,12 @@
 
 /* ── Links inside message bodies + safety badges ─────────── */
 .msgLink {
-  color: var(--nc-violet-300);
+  color: var(--nc-accent-fg-2);
   text-decoration: underline;
   text-underline-offset: 2px;
   overflow-wrap: anywhere;
 }
-.msgLink:hover { color: var(--nc-violet-200); }
+.msgLink:hover { color: var(--nc-accent-fg); }
 .msgLinkWarn { color: var(--nc-warn); text-decoration-style: dashed; }
 .msgLinkBad { color: var(--nc-danger); text-decoration-style: dashed; }
 .linkBadgeIcon {
@@ -3791,7 +3795,7 @@
   font-size: 12px;
   letter-spacing: .05em;
   text-transform: uppercase;
-  color: var(--nc-violet-200);
+  color: var(--nc-accent-fg);
   padding: 4px 10px;
   border-radius: 999px;
   background: var(--nc-ink-3);
@@ -3807,7 +3811,7 @@
   padding: 4px 6px;
   transition: color var(--dur-fast) var(--nc-ease-out);
 }
-.campaignClear:hover { color: var(--nc-violet-300); }
+.campaignClear:hover { color: var(--nc-accent-fg-2); }
 .campaignGrid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -3882,7 +3886,7 @@
   align-self: flex-start;
   border: none;
   background: var(--nc-ink-4);
-  color: var(--nc-violet-200);
+  color: var(--nc-accent-fg);
   font: 600 13px/1 var(--nc-font-sans);
   padding: 10px 16px;
   border-radius: var(--radius-control);
@@ -3967,7 +3971,7 @@
   font-size: 10px;
   letter-spacing: .06em;
   text-transform: uppercase;
-  color: var(--nc-violet-200);
+  color: var(--nc-accent-fg);
   background: var(--nc-ink-4);
   padding: 2px 6px;
   border-radius: 5px;
@@ -3987,7 +3991,7 @@
   align-items: center;
   gap: 8px;
 }
-.attachTrayHead svg { width: 14px; height: 14px; color: var(--nc-violet-200); flex-shrink: 0; }
+.attachTrayHead svg { width: 14px; height: 14px; color: var(--nc-accent-fg); flex-shrink: 0; }
 .attachTrayCount {
   font: 600 12px/1 var(--nc-font-mono);
   color: var(--nc-fg-1);
@@ -4146,12 +4150,12 @@
 .toastUndo {
   border: none;
   background: transparent;
-  color: var(--nc-violet-300);
+  color: var(--nc-accent-fg-2);
   font: 700 14px/1 var(--nc-font-sans);
   cursor: pointer;
   padding: 4px 6px;
 }
-.toastUndo:hover { color: var(--nc-violet-200); }
+.toastUndo:hover { color: var(--nc-accent-fg); }
 .rowUndo { display: inline-flex; align-items: center; margin-top: 5px; padding: 3px 6px; font-size: 12px; }
 .toastOk { color: var(--nc-success); }
 .sendingCard {
@@ -4592,7 +4596,7 @@
   border-radius: 6px;
   transition: color var(--dur-fast) var(--nc-ease-out), background-color var(--dur-fast) var(--nc-ease-out);
 }
-.pwToggle:hover { color: var(--nc-violet-300); background: var(--nc-ink-3); }
+.pwToggle:hover { color: var(--nc-accent-fg-2); background: var(--nc-ink-3); }
 
 /* ── Rail settings link ──────────────────────────────────── */
 .railSettings {
@@ -4637,7 +4641,7 @@
 }
 .bulkCount {
   font: 600 12px/1 var(--nc-font-mono);
-  color: var(--nc-violet-200);
+  color: var(--nc-accent-fg);
   margin-right: 4px;
 }
 .bulkBtn {
@@ -4701,7 +4705,7 @@
   transition: color var(--dur-fast) var(--nc-ease-out);
 }
 .itemStar svg { width: 15px; height: 15px; fill: none; }
-.itemStar:hover { color: var(--nc-violet-300); }
+.itemStar:hover { color: var(--nc-accent-fg-2); }
 .itemStarOn { color: var(--nc-warn); }
 .itemStarOn svg { fill: var(--nc-warn); }
 
@@ -4723,7 +4727,7 @@
 .iconBtnStarOn { color: var(--nc-warn); }
 .iconBtnStarOn svg { fill: var(--nc-warn); }
 .iconBtnOn {
-  color: var(--nc-violet-200);
+  color: var(--nc-accent-fg);
   background: var(--nc-ink-3);
 }
 .headerToggle {
@@ -4738,7 +4742,7 @@
   padding: 2px 0;
   transition: color var(--dur-fast) var(--nc-ease-out);
 }
-.headerToggle:hover { color: var(--nc-violet-300); }
+.headerToggle:hover { color: var(--nc-accent-fg-2); }
 .fullHeaders {
   margin: 12px 0 0;
   padding: 12px 14px;
@@ -4786,14 +4790,14 @@
   margin-left: auto;
   border: none;
   background: transparent;
-  color: var(--nc-violet-300);
+  color: var(--nc-accent-fg-2);
   font: 600 12px/1 var(--nc-font-sans);
   cursor: pointer;
   padding: 4px 6px;
   border-radius: 6px;
   flex-shrink: 0;
 }
-.remoteShow:hover { color: var(--nc-violet-200); background: var(--nc-ink-2); }
+.remoteShow:hover { color: var(--nc-accent-fg); background: var(--nc-ink-2); }
 
 /* ── Recipient autocomplete ──────────────────────────────── */
 .chipInputWrap {
@@ -4850,7 +4854,7 @@
   align-items: center;
   justify-content: center;
   font: 700 12px/1 var(--nc-font-display);
-  color: var(--nc-violet-200);
+  color: var(--nc-accent-fg);
   flex-shrink: 0;
 }
 .suggestText {
@@ -4920,7 +4924,7 @@
   color: var(--nc-fg-3);
 }
 .settingsNavIcon svg { width: 16px; height: 16px; }
-.settingsNavItemOn .settingsNavIcon { color: var(--nc-violet-300); }
+.settingsNavItemOn .settingsNavIcon { color: var(--nc-accent-fg-2); }
 .settingsNavText {
   display: flex;
   flex-direction: column;
@@ -5114,6 +5118,7 @@
     position: fixed;
     inset: 0;
     top: var(--status-offset, 0px);
+    left: var(--rail-w);
     z-index: 410;
     background: var(--nc-ink-0);
     /* Off to the right rather than display:none, so opening a message can be
@@ -5439,7 +5444,7 @@
 .themeOptionText { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .themeOptionLabel { font: 600 12.5px/1.3 var(--nc-font-sans); }
 .themeOptionHint { font: 400 11px/1.3 var(--nc-font-sans); color: var(--nc-fg-3); }
-.themeOptionTick { color: var(--nc-violet-300); font-size: 12px; flex-shrink: 0; }
+.themeOptionTick { color: var(--nc-accent-fg-2); font-size: 12px; flex-shrink: 0; }
 
 /* ── Preset gallery + per-surface editor (Settings) ───────── */
 .presetGrid {
@@ -5610,8 +5615,8 @@
   --nc-line-soft: rgba(20, 16, 40, 0.1);
   --nc-fg-1: #16121f;
   --nc-fg-2: #45414f;
-  --nc-fg-3: #6e6a7c;
-  --nc-fg-4: #9a96a6;
+  --nc-fg-3: #5f5b6d;
+  --nc-fg-4: #67637a;
   --nc-violet-200: #ddd6fe;
   --nc-violet-300: #c4b5fd;
   --nc-violet-400: #a78bfa;
@@ -5620,6 +5625,8 @@
   --nc-violet-700: #4c1d95;
   --nc-violet-800: #36106e;
   --nc-violet-900: #240a4d;
+  --nc-accent-fg: #5b21b6;
+  --nc-accent-fg-2: #6d28d9;
   --nc-warn: #8A5300;
   --nc-danger: #C0261F;
   --nc-danger-soft: #A81C16;
@@ -5655,7 +5662,7 @@
   font: 600 10px/1 var(--nc-font-mono, ui-monospace, monospace);
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--nc-violet-300);
+  color: var(--nc-accent-fg-2);
 }
 
 /* ── Admin mailbox picker (rail) ── */
@@ -5724,7 +5731,7 @@
 .accessorMsg {
   margin: 8px 0 0;
   font-size: 13px;
-  color: var(--nc-violet-200);
+  color: var(--nc-accent-fg);
 }
 .accessorList {
   list-style: none;
@@ -5807,7 +5814,7 @@
   max-width: 46%;
   border: none;
   background: transparent;
-  color: var(--nc-violet-200);
+  color: var(--nc-accent-fg);
   font: 400 12px/1 var(--nc-font-mono);
   cursor: pointer;
   outline: none;
@@ -5819,13 +5826,13 @@
   border: 1px dashed var(--nc-line-2);
   border-radius: 999px;
   background: transparent;
-  color: var(--nc-violet-200);
+  color: var(--nc-accent-fg);
   font: 500 11.5px/1.3 var(--nc-font-mono);
   cursor: pointer;
   word-break: break-all;
   transition: border-color var(--dur-fast) var(--nc-ease-out), color var(--dur-fast) var(--nc-ease-out);
 }
-.mailboxTag:hover { border-color: var(--nc-violet-400); color: var(--nc-violet-300); }
+.mailboxTag:hover { border-color: var(--nc-violet-400); color: var(--nc-accent-fg-2); }
 .mailboxSave {
   padding: 4px 10px;
   border: 1px solid var(--nc-line-2);
@@ -8999,7 +9006,7 @@
 }
 .personAvatarAdmin {
   background: var(--nc-violet-900);
-  color: var(--nc-violet-200);
+  color: var(--nc-accent-fg);
 }
 .personMain {
   display: flex;
@@ -9042,14 +9049,14 @@
   padding: 0;
   border: none;
   background: none;
-  color: var(--nc-violet-200);
+  color: var(--nc-accent-fg);
   font: 500 12.5px/1.4 var(--nc-font-mono);
   text-align: left;
   word-break: break-all;
   cursor: pointer;
 }
 .personAddress:hover {
-  color: var(--nc-violet-300);
+  color: var(--nc-accent-fg-2);
   text-decoration: underline;
   text-decoration-style: dotted;
 }
