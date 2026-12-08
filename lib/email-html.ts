@@ -86,22 +86,31 @@ export function keepBlankLines(html: string): string {
   return html.replace(/<p(\s[^>]*)?>(\s|&nbsp;)*<\/p>/gi, (_match, attrs = '') => `<p${attrs}><br></p>`)
 }
 
-/** Mail clients collapse runs of spaces and tabs, so the spacing the writer typed is pinned with non-breaking spaces. */
+/**
+ * Mail clients collapse runs of spaces and tabs. Each run goes out as alternating
+ * non-breaking and plain spaces, as Gmail and Outlook send it, so the width survives and
+ * the line can still wrap; a space opening a block is pinned too.
+ */
 export function keepSpaces(html: string): string {
   let raw = 0
+  let blockStart = true
   return html
     .split(/(<[^>]*>)/)
     .map(part => {
       if (part.startsWith('<')) {
         const tag = /^<(\/?)(pre|style|script|textarea)\b/i.exec(part)
         if (tag) raw += tag[1] ? -1 : 1
+        blockStart = /^<(?:\/?(?:p|div|li|h[1-6]|td|th|blockquote)\b|br\b)/i.test(part)
         return part
       }
+      if (!part) return part
+      const opensBlock = blockStart
+      blockStart = false
       if (raw > 0) return part
-      return part
-        .replace(/\t/g, '\u00a0\u00a0\u00a0\u00a0')
-        .replace(/ {2,}/g, run => '&nbsp;'.repeat(run.length - 1) + ' ')
-        .replace(/\u00a0/g, '&nbsp;')
+      const pinned = part
+        .replace(/\t/g, '    ')
+        .replace(/ {2,}/g, run => Array.from(run, (_space, index) => (index % 2 ? ' ' : '&nbsp;')).join(''))
+      return opensBlock ? pinned.replace(/^ /, '&nbsp;') : pinned
     })
     .join('')
 }
