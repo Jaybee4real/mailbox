@@ -3,7 +3,7 @@ import { NextResponse } from 'next/server'
 import { adminRefusal, isLocalOrigin, mailAuthGuard, resolveAccount } from '@/lib/dev-auth'
 import { scopeFor } from '@/lib/scope'
 import { blockAddress } from '@/lib/blocked'
-import { searchInbox, appendEvent, setInboundFlags, setInboundSpam, setInboundFlagsForThread, setInboundLabels, setThreadSnooze, setInboxOwner, readInbox, trustSenderOf, claimWebhookEvent, completeWebhookEvent, releaseWebhookEvent, pruneWebhookEvents, type InboundFlags } from '@/lib/mailbox'
+import { searchInbox, threadIdForMessage, appendEvent, setInboundFlags, setInboundSpam, setInboundFlagsForThread, setInboundLabels, setThreadSnooze, setInboxOwner, readInbox, trustSenderOf, claimWebhookEvent, completeWebhookEvent, releaseWebhookEvent, pruneWebhookEvents, type InboundFlags } from '@/lib/mailbox'
 import { addressedToUs, ingestReceived } from '@/lib/receive'
 import { mayReadInbound } from '@/lib/sent-access'
 
@@ -25,7 +25,9 @@ export async function GET(req: Request) {
 
   const cursor = params.get('cursor')
 
-  const threadId = params.get('thread') ?? undefined
+  const answers = params.get('answers')
+  const threadId = (answers ? await threadIdForMessage(answers, ownerFilter) : params.get('thread')) ?? undefined
+  if (answers && !threadId) return NextResponse.json({ ok: true, emails: [], total: 0, offset: 0, nextCursor: null })
   if (text || limitRaw || offset || cursor || threadId) {
     const folderParam = params.get('folder')
     const folder = (['inbox', 'archive', 'trash', 'starred', 'snoozed', 'spam'] as const).find(f => f === folderParam)

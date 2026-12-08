@@ -208,6 +208,9 @@ type SentEmail = {
   starred: boolean
   archived: boolean
   trashed: boolean
+  unread?: boolean
+  labels?: string[]
+  snoozedUntil?: string | null
   opened: boolean
   openCount: number
   openedAt: string | null
@@ -1355,6 +1358,10 @@ function formatStamp(iso: string): string {
     hour: 'numeric',
     minute: '2-digit',
   })
+}
+
+function sentAsleep(entry: { snoozedUntil?: string | null }): boolean {
+  return Boolean(entry.snoozedUntil && Date.parse(entry.snoozedUntil) > Date.now())
 }
 
 function formatRelative(iso: string, now: number): string {
@@ -2611,7 +2618,7 @@ export default function DevMailPage() {
 
   const decorateSent = (data: {
     emails: Array<Omit<SentEmail, 'starred' | 'archived' | 'trashed' | 'opened' | 'openCount' | 'openedAt'>>
-    flags?: Record<string, { starred: boolean; archived: boolean; trashed: boolean }>
+    flags?: Record<string, { starred: boolean; archived: boolean; trashed: boolean; unread?: boolean; labels?: string[]; snoozedUntil?: string | null }>
     opens?: Record<string, { opened: boolean; openCount: number; openedAt: string | null }>
     origins?: Record<string, { device: string | null; location: string | null; ip: string | null }>
   }): SentEmail[] => {
@@ -2623,6 +2630,9 @@ export default function DevMailPage() {
       starred: flags[entry.id]?.starred ?? false,
       archived: flags[entry.id]?.archived ?? false,
       trashed: flags[entry.id]?.trashed ?? false,
+      unread: flags[entry.id]?.unread ?? false,
+      labels: flags[entry.id]?.labels ?? [],
+      snoozedUntil: flags[entry.id]?.snoozedUntil ?? null,
       opened: opens[entry.id]?.opened ?? false,
       openCount: opens[entry.id]?.openCount ?? 0,
       openedAt: opens[entry.id]?.openedAt ?? null,
@@ -4048,13 +4058,13 @@ export default function DevMailPage() {
             ? `in ${formatCountdown(new Date(entry.scheduledAt).getTime() - now)}`
             : 'sending…'
           : formatRelative(entry.createdAt, now),
-      unread: false,
+      unread: Boolean(entry.unread),
       starred: entry.starred,
       hasAttachment: (entry.attachmentCount ?? 0) > 0,
       chip: (folder === 'scheduled' ? 'scheduled' : entry.delayed ? 'sending' : entry.isAuto ? 'automated' : null) as string | null,
       threadCount: 1,
       latestAt: new Date(entry.createdAt).getTime(),
-      labels: [] as string[],
+      labels: entry.labels ?? [],
     })
     if (isInboundFolder) {
       const visible = inboxEmails
@@ -4155,7 +4165,9 @@ export default function DevMailPage() {
         }
       })
       const sentInFolder =
-        folder === 'starred'
+        folder === 'snoozed'
+          ? deliveredEmails.filter(entry => sentAsleep(entry) && !entry.trashed)
+          : folder === 'starred'
           ? deliveredEmails.filter(entry => entry.starred && !entry.trashed)
           : folder === 'archived'
             ? deliveredEmails.filter(entry => entry.archived && !entry.trashed)
@@ -4193,7 +4205,7 @@ export default function DevMailPage() {
     const source = folder === 'scheduled' ? scheduledEmails : searched ? sentSearchResults : deliveredEmails
     return source
       .filter(entry => searched || matches(`${entry.to.join(' ')} ${entry.subject}`))
-      .filter(entry => !(folder === 'sent' && (entry.archived || entry.trashed)))
+      .filter(entry => !(folder === 'sent' && (entry.archived || entry.trashed || sentAsleep(entry))))
       .map(entry => sentToItem(entry))
   }, [folder, isInboundFolder, inboxEmails, drafts, mailboxAll, mailbox, mailboxes, scheduledEmails, deliveredEmails, sentSearchResults, matches, matchesInbound, matchesSent, inboxFolderPredicate, threadKeys, now, hideForwarded, threadSentMembers, detailCache, threads, search, inboxFilters, showFiltered, listShow, priorityIds, selectedId])
 
@@ -4240,6 +4252,36 @@ export default function DevMailPage() {
       .catch(() => {})
   }, [selectedSentId, sentHistory, apiHeaders])
   const selectedDetail = selectedSent ? detailCache[selectedSent.id] ?? null : null
+  const selectedSentConversation = useMemo(
+    () => (selectedSent ? sentConversation(selectedSent) : []),
+    [selectedSent, sentConversation],
+  )
+
+  const answeredLoads = useRef(new Set<string>())
+  const answeredRef = selectedSent?.inReplyTo ?? null
+  const answeredLoaded = selectedSentConversation.some(item => item.kind === 'inbound')
+  useEffect(() => {
+    if (!answeredRef || answeredLoaded || answeredLoads.current.has(answeredRef)) return
+    answeredLoads.current.add(answeredRef)
+    fetch(`/api/mail/inbox?answers=${encodeURIComponent(answeredRef)}&limit=200`, { headers: apiHeaders() })
+      .then(response => response.json())
+      .then(data => {
+        if (!data?.ok || !Array.isArray(data.emails) || !data.emails.length) return
+        const fresh = data.emails as InboundEmail[]
+        setInboxEmails(current => {
+          const seen = new Set(current.map(entry => entry.id))
+          return [...current, ...fresh.filter(entry => !seen.has(entry.id))]
+        })
+      })
+      .catch(() => answeredLoads.current.delete(answeredRef))
+  }, [answeredRef, answeredLoaded, apiHeaders])
+
+  useEffect(() => {
+    for (const item of selectedSentConversation) {
+      if (item.kind === 'sent' && !detailCache[item.sent.id]) loadSentDetail(item.sent.id)
+    }
+  }, [selectedSentConversation, detailCache, loadSentDetail])
+
   const selectedIsThread = selectedInbound ? unifiedThread(selectedInbound.id).length > 1 : false
 
   useEffect(() => {
@@ -4654,7 +4696,7 @@ export default function DevMailPage() {
   )
 
   const setSentFlag = useCallback(
-    (ids: string[], flags: Partial<Pick<SentEmail, 'starred' | 'archived' | 'trashed'>>) => {
+    (ids: string[], flags: Partial<Pick<SentEmail, 'starred' | 'archived' | 'trashed' | 'unread' | 'labels' | 'snoozedUntil'>>) => {
       setSentEmails(list => list.map(entry => (ids.includes(entry.id) ? { ...entry, ...flags } : entry)))
       setSentSearchResults(results => (results ? results.map(entry => (ids.includes(entry.id) ? { ...entry, ...flags } : entry)) : results))
       fetch('/api/mail/emails', {
@@ -4665,6 +4707,11 @@ export default function DevMailPage() {
     },
     [apiHeaders],
   )
+
+  useEffect(() => {
+    if (!selectedSent?.unread) return
+    setSentFlag([selectedSent.id], { unread: false })
+  }, [selectedSent?.id, selectedSent?.unread, setSentFlag])
 
   const toggleLabel = useCallback(
     (id: string, labelId: string) => {
@@ -8738,15 +8785,82 @@ export default function DevMailPage() {
     }
     if (selectedSent) {
       const isScheduled = Boolean(selectedSent.delayed) || scheduledEmails.some(entry => entry.id === selectedSent.id)
+      const conversation = selectedSentConversation.some(item => item.id === selectedSent.id)
+        ? selectedSentConversation
+        : [{ kind: 'sent' as const, id: selectedSent.id, date: selectedSent.createdAt, sent: selectedSent }]
+      const sentIsThread = conversation.length > 1
+      const sentLabels = selectedSent.labels ?? []
+      const sentWakesAt = selectedSent.snoozedUntil ? Date.parse(selectedSent.snoozedUntil) : 0
+      const sentSnoozed = sentWakesAt > Date.now()
+      const leaveSent = () => {
+        setSelectedId(null)
+        setReaderOpenMobile(false)
+      }
       return (
         <>
           <div className={styles.readerHead}>
-            <h2 className={styles.readerSubject}>{selectedSent.subject}</h2>
+            <div className={styles.readerTitleRow}>
+              <h2 className={styles.readerSubject}>
+                {selectedSent.subject}
+                {sentIsThread && <span className={styles.threadCount}>{conversation.length}</span>}
+              </h2>
+              {!isScheduled && (
+                <button
+                  className={`${styles.iconBtn} ${selectedSent.starred ? styles.iconBtnStarOn : ''}`}
+                  title={selectedSent.starred ? 'Unstar' : 'Star'}
+                  onClick={() => setSentFlag([selectedSent.id], { starred: !selectedSent.starred })}
+                >
+                  {ICONS.star}
+                </button>
+              )}
+            </div>
+            {sentLabels.length > 0 && (
+              <div className={styles.readerLabels}>
+                {sentLabels.map(labelId => {
+                  const label = LABEL_BY_ID.get(labelId)
+                  if (!label) return null
+                  return (
+                    <span
+                      key={labelId}
+                      className={styles.labelPill}
+                      style={{ color: label.color, borderColor: label.color } as React.CSSProperties}
+                    >
+                      {label.name}
+                      <button
+                        type="button"
+                        aria-label={`Remove ${label.name}`}
+                        onClick={() => setSentFlag([selectedSent.id], { labels: sentLabels.filter(entry => entry !== labelId) })}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  )
+                })}
+              </div>
+            )}
             <div className={styles.readerMeta}>
               <div className={styles.avatar}>N</div>
               <div className={styles.readerMetaText}>
                 <Ticker className={`${styles.readerFrom} ${styles.tickerBlock}`} enabled={tickerOn('readerFrom')}>{selectedDetail?.from ?? selectedSent.from}</Ticker>
-                <Ticker className={`${styles.readerTo} ${styles.tickerBlock}`} enabled={tickerOn('readerTo')}>to {selectedSent.to.join(', ')}</Ticker>
+                <span className={`${styles.threadMsgRecips} ${styles.recipsToggle}`} onClick={() => setShowFullHeaders(open => !open)}>
+                  <Ticker className={styles.threadMsgRecipsText} enabled={tickerOn('readerTo')}>
+                    {[
+                      `to ${selectedSent.to.join(', ')}`,
+                      (selectedDetail?.cc ?? []).length ? `cc ${(selectedDetail?.cc ?? []).join(', ')}` : '',
+                      (selectedDetail?.bcc ?? []).length ? `bcc ${(selectedDetail?.bcc ?? []).join(', ')}` : '',
+                    ].filter(Boolean).join('  ·  ')}
+                  </Ticker>
+                  <button
+                    className={styles.threadMsgDetails}
+                    aria-expanded={showFullHeaders}
+                    onClick={event => {
+                      event.stopPropagation()
+                      setShowFullHeaders(open => !open)
+                    }}
+                  >
+                    {showFullHeaders ? 'Hide details' : 'Details'}
+                  </button>
+                </span>
                 {selectedSent.origin && (
                   <span className={styles.readerTo}>
                     sent from {[selectedSent.origin.device, selectedSent.origin.location, selectedSent.origin.ip].filter(Boolean).join(' · ')}
@@ -8759,6 +8873,17 @@ export default function DevMailPage() {
                   : new Date(selectedSent.createdAt).toLocaleString()}
               </div>
             </div>
+            {showFullHeaders && (
+              <dl className={styles.fullHeaders}>
+                <div><dt>From</dt><dd>{selectedDetail?.from ?? selectedSent.from}</dd></div>
+                <div><dt>To</dt><dd>{selectedSent.to.join(', ') || '—'}</dd></div>
+                {(selectedDetail?.cc ?? []).length > 0 && <div><dt>Cc</dt><dd>{selectedDetail!.cc.join(', ')}</dd></div>}
+                {(selectedDetail?.bcc ?? []).length > 0 && <div><dt>Bcc</dt><dd>{selectedDetail!.bcc.join(', ')}</dd></div>}
+                {selectedDetail?.replyTo && <div><dt>Reply-To</dt><dd>{selectedDetail.replyTo}</dd></div>}
+                <div><dt>Date</dt><dd>{new Date(selectedSent.createdAt).toUTCString()}</dd></div>
+                <div><dt>Message ID</dt><dd>{selectedSent.id}</dd></div>
+              </dl>
+            )}
           </div>
           <div className={styles.actions}>
             {isScheduled && scheduledForSelected ? (
@@ -8792,32 +8917,102 @@ export default function DevMailPage() {
                     {ICONS.replyAll} Reply all
                   </button>
                 )}
-                <button
-                  className={styles.actionBtn}
-                  onClick={() => forwardSentMessage(selectedSent)}
-                >
+                <button className={styles.actionBtn} onClick={() => forwardSentMessage(selectedSent)}>
                   {ICONS.forward} Forward
                 </button>
                 <span className={styles.actionSpacer} />
-                <button
-                  className={`${styles.iconBtn} ${selectedSent.starred ? styles.iconBtnOn : ''}`}
-                  title={selectedSent.starred ? 'Unstar' : 'Star'}
-                  onClick={() => setSentFlag([selectedSent.id], { starred: !selectedSent.starred })}
-                >
-                  {ICONS.star}
-                </button>
+                <span className={styles.labelWrap}>
+                  <button
+                    className={`${styles.iconBtn} ${labelMenuOpen ? styles.iconBtnOn : ''}`}
+                    title="Label"
+                    onClick={() => setLabelMenuOpen(open => !open)}
+                  >
+                    {ICONS.tag}
+                  </button>
+                  {labelMenuOpen && (
+                    <div className={styles.labelMenu}>
+                      {LABELS.map(label => {
+                        const applied = sentLabels.includes(label.id)
+                        return (
+                          <button
+                            key={label.id}
+                            type="button"
+                            className={`${styles.labelOption} ${applied ? styles.labelOptionOn : ''}`}
+                            onClick={() =>
+                              setSentFlag([selectedSent.id], {
+                                labels: applied ? sentLabels.filter(entry => entry !== label.id) : [...sentLabels, label.id],
+                              })
+                            }
+                          >
+                            <span className={styles.labelDot} style={{ background: label.color } as React.CSSProperties} />
+                            {label.name}
+                            {applied && <span className={styles.labelCheck}>✓</span>}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  )}
+                </span>
+                {!selectedSent.trashed && (
+                  <button
+                    className={styles.iconBtn}
+                    title={selectedSent.archived ? 'Move to Sent' : 'Archive'}
+                    onClick={() => {
+                      setSentFlag([selectedSent.id], { archived: !selectedSent.archived })
+                      if (!selectedSent.archived) leaveSent()
+                    }}
+                  >
+                    {selectedSent.archived ? ICONS.restore : ICONS.archive}
+                  </button>
+                )}
+                <span className={styles.snoozeWrap}>
+                  <button
+                    className={`${styles.iconBtn} ${snoozeMenuOpen ? styles.iconBtnOn : ''}`}
+                    title={
+                      sentSnoozed
+                        ? `Snoozed until ${new Date(sentWakesAt).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })} — wake it now`
+                        : 'Snooze'
+                    }
+                    aria-haspopup="menu"
+                    aria-expanded={snoozeMenuOpen}
+                    onClick={() => {
+                      if (sentSnoozed) setSentFlag([selectedSent.id], { snoozedUntil: null })
+                      else setSnoozeMenuOpen(open => !open)
+                    }}
+                  >
+                    {ICONS.snooze}
+                  </button>
+                  {snoozeMenuOpen && (
+                    <div className={styles.snoozeMenu} role="menu">
+                      {snoozeChoices.map(choice => (
+                        <button
+                          key={choice.key}
+                          role="menuitem"
+                          className={styles.snoozeItem}
+                          onClick={() => {
+                            setSnoozeMenuOpen(false)
+                            setSentFlag([selectedSent.id], { snoozedUntil: choice.at.toISOString() })
+                            leaveSent()
+                          }}
+                        >
+                          <span>{choice.label}</span>
+                          <span className={styles.snoozeWhen}>
+                            {choice.at.toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </span>
                 <button
                   className={styles.iconBtn}
-                  title={selectedSent.archived ? 'Move to Sent' : 'Archive'}
+                  title={selectedSent.unread ? 'Mark read' : 'Mark unread'}
                   onClick={() => {
-                    setSentFlag([selectedSent.id], { archived: !selectedSent.archived })
-                    if (!selectedSent.archived) {
-                      setSelectedId(null)
-                      setReaderOpenMobile(false)
-                    }
+                    setSentFlag([selectedSent.id], { unread: !selectedSent.unread })
+                    if (!selectedSent.unread) leaveSent()
                   }}
                 >
-                  {selectedSent.archived ? ICONS.restore : ICONS.archive}
+                  {ICONS.unread}
                 </button>
                 {selectedSent.trashed ? (
                   <button
@@ -8833,31 +9028,39 @@ export default function DevMailPage() {
                     title="Delete"
                     onClick={() => {
                       setSentFlag([selectedSent.id], { trashed: true })
-                      setSelectedId(null)
-                      setReaderOpenMobile(false)
+                      leaveSent()
                     }}
                   >
                     {ICONS.trash}
                   </button>
                 )}
-                <button
-                  className={styles.iconBtn}
-                  title="Print"
-                  onClick={() => printMessage(selectedSent.subject, selectedDetail?.from ?? selectedSent.from, selectedSent.createdAt, selectedDetail?.html ?? null, selectedDetail?.text ?? null, { to: selectedSent.to, cc: selectedDetail?.cc ?? selectedSent.cc })}
-                >
-                  {ICONS.print}
-                </button>
-                <button
-                  className={styles.iconBtn}
-                  title="Download .eml"
-                  onClick={() => downloadEml({ subject: selectedSent.subject, from: selectedDetail?.from ?? selectedSent.from, to: selectedSent.to, createdAt: selectedSent.createdAt, html: selectedDetail?.html ?? null, text: selectedDetail?.text ?? null })}
-                >
-                  {ICONS.download}
-                </button>
+                <ActionMenu
+                  label="More actions for this conversation"
+                  buttonClassName={styles.iconBtn}
+                  actions={[
+                    ...(sentIsThread
+                      ? [{ key: 'forward-all', label: 'Forward all', icon: ICONS.forward, onSelect: () => void forwardWholeThread(conversation) }]
+                      : []),
+                    {
+                      key: 'print',
+                      label: 'Print',
+                      icon: ICONS.print,
+                      onSelect: () =>
+                        printMessage(selectedSent.subject, selectedDetail?.from ?? selectedSent.from, selectedSent.createdAt, selectedDetail?.html ?? null, selectedDetail?.text ?? null, { to: selectedSent.to, cc: selectedDetail?.cc ?? selectedSent.cc }),
+                    },
+                    {
+                      key: 'eml',
+                      label: 'Download .eml',
+                      icon: ICONS.download,
+                      onSelect: () =>
+                        downloadEml({ subject: selectedSent.subject, from: selectedDetail?.from ?? selectedSent.from, to: selectedSent.to, createdAt: selectedSent.createdAt, html: selectedDetail?.html ?? null, text: selectedDetail?.text ?? null }),
+                    },
+                  ]}
+                />
               </>
             )}
           </div>
-          {(selectedDetail?.attachments?.length ?? 0) > 0 && (
+          {!sentIsThread && (selectedDetail?.attachments?.length ?? 0) > 0 && (
             <div className={styles.readerAttach}>
               {/* The same tiles the inbox uses. These were bare download links, so a PDF
                   in the Sent folder saved itself instead of opening, which is not what a
@@ -8943,6 +9146,13 @@ export default function DevMailPage() {
               </div>
             )
           })()}
+          {sentIsThread ? (
+            <div className={readerLayout === 'bubbles' ? styles.bubbles : styles.thread}>
+              {(readerLayout === 'bubbles' || threadOrder === 'oldest' ? conversation : [...conversation].reverse()).map(item =>
+                renderThreadMessage(item, messagesAlwaysOpen || threadExpanded.has(item.id), readerLayout, conversation),
+              )}
+            </div>
+          ) : (
           <div className={styles.readerBody}>
             {!selectedDetail ? (
               selectedSent && sentDetailFailed.has(selectedSent.id) ? (
@@ -8958,6 +9168,7 @@ export default function DevMailPage() {
               renderBodylessAttachment(selectedDetail.attachments ?? []) ?? <pre className={styles.readerText}>(no content)</pre>
             )}
           </div>
+          )}
         </>
       )
     }

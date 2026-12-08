@@ -439,6 +439,9 @@ export function ensureMailSchema(): Promise<void> {
         language TEXT
       )`).catch(() => {})
       await sqlRaw("ALTER TABLE mail_inbox ADD COLUMN addressed TEXT").catch(() => {})
+      await sqlRaw('ALTER TABLE mail_sent_flags ADD COLUMN unread INTEGER NOT NULL DEFAULT 0').catch(() => {})
+      await sqlRaw('ALTER TABLE mail_sent_flags ADD COLUMN labels TEXT').catch(() => {})
+      await sqlRaw('ALTER TABLE mail_sent_flags ADD COLUMN snoozed_until TEXT').catch(() => {})
       // What the scanners and the sender's own domain said about this message.
       await sqlRaw("ALTER TABLE mail_inbox ADD COLUMN risk TEXT").catch(() => {})
       // High-confidence spam is held out of the inbox rather than merely labelled.
@@ -1939,19 +1942,68 @@ export async function setInboundLabels(id: string, labels: string[]): Promise<vo
   await invalidateCounts(owned[0]?.owner == null ? null : String(owned[0].owner))
 }
 
-// ── Sent-mail flags (star / archive / trash on Resend-sent emails) ──
-export type SentFlags = { starred?: boolean; archived?: boolean; trashed?: boolean }
-
-export async function readSentFlags(): Promise<Record<string, Required<SentFlags>>> {
+/** The conversation an inbound message belongs to, found by its id or its Message-ID. */
+export async function threadIdForMessage(ref: string, owner?: string | null): Promise<string | null> {
   await ensureMailSchema()
   const sql = db()
-  const rows = await sql`SELECT email_id, starred, archived, trashed FROM mail_sent_flags`
-  const out: Record<string, Required<SentFlags>> = {}
+  const clean = ref.replace(/[<>]/g, '').trim()
+  if (!clean) return null
+  const ownerKey = owner ? owner.toLowerCase() : null
+  const byId = await sql`
+    SELECT thread_id FROM mail_inbox
+    WHERE id = ${clean} AND thread_id IS NOT NULL AND (${ownerKey} IS NULL OR lower(owner) = ${ownerKey})
+    LIMIT 1`
+  if (byId[0]?.thread_id) return String(byId[0].thread_id)
+  const byHeader = await sql`
+    SELECT thread_id FROM mail_inbox
+    WHERE thread_id IS NOT NULL AND (${ownerKey} IS NULL OR lower(owner) = ${ownerKey})
+      AND instr(COALESCE(thread_meta, headers, ''), ${clean}) > 0
+    LIMIT 1`
+  return byHeader[0]?.thread_id ? String(byHeader[0].thread_id) : null
+}
+
+// ── Sent-mail flags (star / archive / trash on Resend-sent emails) ──
+export type SentFlags = {
+  starred?: boolean
+  archived?: boolean
+  trashed?: boolean
+  unread?: boolean
+  labels?: string[]
+  snoozedUntil?: string | null
+}
+
+export type StoredSentFlags = {
+  starred: boolean
+  archived: boolean
+  trashed: boolean
+  unread: boolean
+  labels: string[]
+  snoozedUntil: string | null
+}
+
+function parseLabels(value: unknown): string[] {
+  if (typeof value !== 'string' || !value) return []
+  try {
+    const parsed = JSON.parse(value)
+    return Array.isArray(parsed) ? parsed.filter((entry): entry is string => typeof entry === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+export async function readSentFlags(): Promise<Record<string, StoredSentFlags>> {
+  await ensureMailSchema()
+  const sql = db()
+  const rows = await sql`SELECT email_id, starred, archived, trashed, unread, labels, snoozed_until FROM mail_sent_flags`
+  const out: Record<string, StoredSentFlags> = {}
   for (const row of rows) {
     out[String(row.email_id)] = {
       starred: Boolean(row.starred),
       archived: Boolean(row.archived),
       trashed: Boolean(row.trashed),
+      unread: Boolean(row.unread),
+      labels: parseLabels(row.labels),
+      snoozedUntil: row.snoozed_until ? String(row.snoozed_until) : null,
     }
   }
   return out
@@ -1960,14 +2012,20 @@ export async function readSentFlags(): Promise<Record<string, Required<SentFlags
 export async function setSentFlags(id: string, flags: SentFlags): Promise<void> {
   await ensureMailSchema()
   const sql = db()
+  const labels = flags.labels === undefined ? null : JSON.stringify(flags.labels)
   await sql`
-    INSERT INTO mail_sent_flags (email_id, starred, archived, trashed, updated_at)
-    VALUES (${id}, ${flags.starred ?? false}, ${flags.archived ?? false}, ${flags.trashed ?? false}, ${nowIso()})
+    INSERT INTO mail_sent_flags (email_id, starred, archived, trashed, unread, labels, updated_at)
+    VALUES (${id}, ${flags.starred ?? false}, ${flags.archived ?? false}, ${flags.trashed ?? false}, ${flags.unread ?? false}, ${labels}, ${nowIso()})
     ON CONFLICT (email_id) DO UPDATE SET
       starred = COALESCE(${flags.starred ?? null}, mail_sent_flags.starred),
       archived = COALESCE(${flags.archived ?? null}, mail_sent_flags.archived),
       trashed = COALESCE(${flags.trashed ?? null}, mail_sent_flags.trashed),
+      unread = COALESCE(${flags.unread ?? null}, mail_sent_flags.unread),
+      labels = COALESCE(${labels}, mail_sent_flags.labels),
       updated_at = ${nowIso()}`
+  if (flags.snoozedUntil !== undefined) {
+    await sql`UPDATE mail_sent_flags SET snoozed_until = ${flags.snoozedUntil} WHERE email_id = ${id}`
+  }
 }
 
 // ── Open-tracking pixels ───────────────────────────────────────

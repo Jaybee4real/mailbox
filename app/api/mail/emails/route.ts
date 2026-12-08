@@ -62,7 +62,7 @@ export async function GET(req: Request) {
   ])
 
   const archiveById = new Map(archive.map(item => [item.id, item]))
-  const flagOf = flags as Record<string, { starred?: boolean; archived?: boolean; trashed?: boolean }>
+  const flagOf = flags as Record<string, { starred?: boolean; archived?: boolean; trashed?: boolean; labels?: string[]; unread?: boolean }>
   const all: SentEmail[] = archive.map(item => ({
     id: item.id,
     from: item.from,
@@ -118,10 +118,10 @@ export async function GET(req: Request) {
         filenames: '',
         date: new Date(email.createdAt).getTime(),
         size: null,
-        read: true,
+        read: !flagOf[email.id]?.unread,
         starred: Boolean(flagOf[email.id]?.starred),
         hasAttachment: (email.attachmentCount ?? 0) > 0,
-        labels: [],
+        labels: flagOf[email.id]?.labels ?? [],
         folder: flagOf[email.id]?.trashed ? 'trash' : flagOf[email.id]?.archived ? 'archive' : 'sent',
       }),
     )
@@ -154,6 +154,19 @@ export async function PATCH(req: Request) {
   if (body.starred !== undefined) flags.starred = body.starred
   if (body.archived !== undefined) flags.archived = body.archived
   if (body.trashed !== undefined) flags.trashed = body.trashed
+  if (body.unread !== undefined) flags.unread = Boolean(body.unread)
+  if (body.labels !== undefined) {
+    if (!Array.isArray(body.labels) || body.labels.some(label => typeof label !== 'string' || label.length > 64) || body.labels.length > 50) {
+      return NextResponse.json({ ok: false, error: 'labels must be a list of short names' }, { status: 400 })
+    }
+    flags.labels = body.labels
+  }
+  if (body.snoozedUntil !== undefined) {
+    if (body.snoozedUntil !== null && Number.isNaN(Date.parse(String(body.snoozedUntil)))) {
+      return NextResponse.json({ ok: false, error: 'snoozedUntil must be a date or null' }, { status: 400 })
+    }
+    flags.snoozedUntil = body.snoozedUntil === null ? null : new Date(String(body.snoozedUntil)).toISOString()
+  }
   const changeable = await changeableSentIds(await resolveAccount(req), ids)
   await Promise.all(changeable.map(id => setSentFlags(id, flags)))
   return NextResponse.json({ ok: true })
