@@ -1,6 +1,6 @@
 'use client'
 
-import { Fragment, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { extractUrls, inspectUrl, type LinkVerdict } from '@/lib/link-safety'
 import AttachmentLightbox, { ProgressiveImage, attachmentKind, formatSize, inlineUrl, thumbUrl, type PreviewItem } from './AttachmentLightbox'
 import AccessCheck from './AccessCheck'
@@ -371,6 +371,13 @@ type ComposeData = {
   inlineParts?: InlinePart[]
   inReplyTo?: string
 }
+
+type ParkedCompose = { key: string; data: ComposeData; attachments: Attachment[]; mailbox?: string; minimised: boolean }
+
+const DOCKED_COMPOSE_W = 700
+const MAX_OPEN_COMPOSE = 2
+
+const composeHasRoom = () => typeof window !== 'undefined' && window.innerWidth >= DOCKED_COMPOSE_W * 2
 
 type InlinePart = { filename: string; key: string; size: number; contentType?: string; contentId: string }
 
@@ -1609,6 +1616,8 @@ const ICONS = {
   eye: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>,
   eyeOff: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M9.9 4.2A10.4 10.4 0 0 1 12 4c6.5 0 10 8 10 8a17.6 17.6 0 0 1-2.2 3.2"/><path d="M6.6 6.6C3.9 8.4 2 12 2 12s3.5 8 10 8c1.9 0 3.6-.6 5-1.5"/><path d="M14.1 14.1a3 3 0 0 1-4.2-4.2"/><path d="m2 2 20 20"/></svg>,
   expand: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/></svg>,
+  shrink: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M4 14h6v6"/><path d="M20 10h-6V4"/><path d="m14 10 7-7"/><path d="m3 21 7-7"/></svg>,
+  minimise: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M5 18h14"/></svg>,
   users: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>,
   install: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M12 7v7"/><path d="m9 11 3 3 3-3"/></svg>,
   play: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M6 4.5v15l13-7.5-13-7.5z"/></svg>,
@@ -1713,6 +1722,9 @@ export default function DevMailPage() {
   const [countsLoading, setCountsLoading] = useState(false)
   const [composeExpanded, setComposeExpanded] = useState(true)
   const [composeFull, setComposeFull] = useState(false)
+  const [composeMinimised, setComposeMinimised] = useState(false)
+  const [parkedComposes, setParkedComposes] = useState<ParkedCompose[]>([])
+  const composeRef = useRef<HTMLDivElement>(null)
   const pwSectionRef = useRef<HTMLDivElement | null>(null)
   const [pwHighlight, setPwHighlight] = useState(false)
   // A counter, not a boolean: asking twice in a row should scroll and flash again.
@@ -4520,9 +4532,8 @@ export default function DevMailPage() {
 
   const openInbound = (id: string) => {
     cancelThreadOpen()
-    // Reading and writing share the same panel, so the composer has to give it up.
-    // Closed through closeCompose rather than just hidden, so the draft is kept.
-    if (composeOpen) closeCompose()
+    if (composeOpen && composeExpanded && !isPhone) setComposeExpanded(false)
+    else if (composeOpen && !composeHasRoom()) setComposeMinimised(true)
     setSelectedId(id)
     setReaderOpenMobile(true)
     const unreadIds = threadMembers(id).filter(member => !member.read).map(member => member.id)
@@ -5058,7 +5069,64 @@ export default function DevMailPage() {
     }
   }, [compose, composeOpen, saveDraftNow, attachments, draftMailbox])
 
+  const composeHasWork = () => Boolean(compose.bodyHtml.trim() || compose.subject.trim() || compose.to.length || attachments.length)
+
+  const parkActiveCompose = (): boolean => {
+    if (!composeOpen) return true
+    if (attachments.some(entry => entry.uploading)) {
+      setComposeError('Wait for the files to finish uploading')
+      setComposeMinimised(false)
+      return false
+    }
+    if (!composeHasWork()) return true
+    const key = saveDraftNow(compose, draftId, attachments, draftMailbox)
+    const entry: ParkedCompose = { key, data: compose, attachments, mailbox: draftMailbox, minimised: composeMinimised }
+    setParkedComposes(current => [...current.filter(parked => parked.key !== key), entry])
+    return true
+  }
+
+  const showCompose = (expanded: boolean) => {
+    setComposeExpanded(expanded)
+    setComposeMinimised(false)
+    setComposeFull(false)
+    setComposeError('')
+    setComposeOpen(true)
+  }
+
+  const restoreParkedCompose = (key: string) => {
+    const entry = parkedComposes.find(parked => parked.key === key)
+    if (!entry || !parkActiveCompose()) return
+    setParkedComposes(current => current.filter(parked => parked.key !== key))
+    setCompose(entry.data)
+    setAttachments(entry.attachments)
+    setDraftId(entry.key)
+    setDraftMailbox(entry.mailbox)
+    setShowCcBcc(Boolean(entry.data.cc.length || entry.data.bcc.length))
+    setCcAuto(Boolean(entry.data.cc.length || entry.data.bcc.length))
+    showCompose(false)
+  }
+
+  const pressCompose = () => {
+    if (composeOpen && composeMinimised) {
+      setComposeMinimised(false)
+      return
+    }
+    const latest = parkedComposes.at(-1)
+    if (!composeOpen && latest) {
+      restoreParkedCompose(latest.key)
+      return
+    }
+    openCompose()
+  }
+
   const openCompose = (data?: Partial<ComposeData>, existingDraftId?: string, options?: { keepAttachments?: boolean }) => {
+    if (existingDraftId && composeOpen && existingDraftId === draftId) {
+      setComposeMinimised(false)
+      return
+    }
+    if (!parkActiveCompose()) return
+    if (existingDraftId) setParkedComposes(current => current.filter(parked => parked.key !== existingDraftId))
+    setComposeMinimised(false)
     // Full width unless a message is open — replying wants the original in view.
     setComposeExpanded(!selectedId)
     // The sender name is whoever is signed in — their profile name, else the account
@@ -5082,9 +5150,43 @@ export default function DevMailPage() {
     setComposeOpen(false)
   }
 
+  useEffect(() => {
+    if (!composeOpen || composeMinimised) return
+    const onPointer = (event: PointerEvent) => {
+      const target = event.target as Element | null
+      if (!target?.isConnected || composeRef.current?.contains(target)) return
+      if (target.closest('[data-compose-keep], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')) return
+      if (composeExpanded && !isPhone) setComposeExpanded(false)
+      else if (!composeHasRoom()) setComposeMinimised(true)
+    }
+    document.addEventListener('pointerdown', onPointer, true)
+    return () => document.removeEventListener('pointerdown', onPointer, true)
+  }, [composeOpen, composeMinimised, composeExpanded, isPhone])
+
+  const composeRect = useRef<DOMRect | null>(null)
+  useLayoutEffect(() => {
+    const panel = composeRef.current
+    if (!panel) {
+      composeRect.current = null
+      return
+    }
+    const before = composeRect.current
+    const after = panel.getBoundingClientRect()
+    composeRect.current = after
+    if (!before || !after.width || !after.height || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    if (Math.abs(before.width - after.width) < 2 && Math.abs(before.height - after.height) < 2) return
+    for (const running of panel.getAnimations()) if (running instanceof CSSAnimation) running.cancel()
+    panel.animate(
+      [
+        { transformOrigin: 'top left', transform: `translate(${before.left - after.left}px, ${before.top - after.top}px) scale(${before.width / after.width}, ${before.height / after.height})` },
+        { transformOrigin: 'top left', transform: 'none' },
+      ],
+      { duration: 320, easing: 'cubic-bezier(.22, 1, .36, 1)' },
+    )
+  }, [composeOpen, composeExpanded, composeMinimised])
+
   const discardCompose = async () => {
-    const hasWork = compose.bodyHtml.trim() || compose.subject.trim() || compose.to.length || attachments.length
-    if (hasWork) {
+    if (composeHasWork()) {
       const agreed = await confirm({
         title: 'Discard this message?',
         body: 'What you have written and attached will be thrown away.',
@@ -5593,6 +5695,7 @@ export default function DevMailPage() {
 
   const undoSend = async () => {
     if (!undo) return
+    if (!parkActiveCompose()) return
     const { id, snapshot, attachments: restoredAttachments } = undo
     setUndo(null)
     try {
@@ -5601,7 +5704,7 @@ export default function DevMailPage() {
       if (data.ok) {
         setCompose(snapshot)
         setAttachments(restoredAttachments)
-        setComposeOpen(true)
+        showCompose(!selectedId)
         setSentFlash('Canceled — back to draft')
         window.setTimeout(() => setSentFlash(''), 2500)
         loadSent()
@@ -5860,6 +5963,7 @@ export default function DevMailPage() {
 
 
   const sendQuickReply = async (entry: InboundEmail) => {
+    const replyFiles = composeOpen ? [] : attachments
     const richText = htmlToPlainText(replyRich).trim()
     const body = quickReply.trim() || richText || (replyHtmlDirty ? replyHtml.trim() : '')
     if ((!body && replyBar !== 'forward') || quickSending) return
@@ -5873,7 +5977,7 @@ export default function DevMailPage() {
       {
         body: quickReply.trim() ? quickReply : richText || htmlToPlainText(replyHtml),
         recipients: [...draft.to, ...draft.cc, ...draft.bcc].map(address => ({ email: address })),
-        attachmentCount: attachments.length,
+        attachmentCount: replyFiles.length,
         ownDomains: LOGIN_DOMAINS,
       },
       { ...writingSettings, checkEmptyBody: writingSettings.checkEmptyBody && replyBar !== 'forward' },
@@ -5886,8 +5990,8 @@ export default function DevMailPage() {
     try {
       // Files ride along the same way the full composer sends them: anything past the
       // attachment ceiling becomes a download link rather than being dropped.
-      const attachable = attachments.filter(entry => !entry.shareId && !entry.error)
-      const linked = attachments.filter(entry => entry.shareId && !entry.error)
+      const attachable = replyFiles.filter(entry => !entry.shareId && !entry.error)
+      const linked = replyFiles.filter(entry => entry.shareId && !entry.error)
       const linkRows = linked.map(shareLinkRowHtml).join('')
       const linkBlock = linkRows ? `<table role="presentation" style="margin-top:18px">${linkRows}</table>` : ''
 
@@ -5919,7 +6023,7 @@ export default function DevMailPage() {
         setReplyError(data?.error ?? `Not sent. ${describeHttp(response.status)}`)
         return
       }
-      setAttachments([])
+      if (!composeOpen) setAttachments([])
       setReplyInline([])
       setQuickReply('')
       setReplyRich('')
@@ -6288,7 +6392,7 @@ export default function DevMailPage() {
       else phoneEditorRef.current?.commands.focus('end')
       return
     }
-    if (settings.replyStyle === 'mini') return openReplyBar(entry, kind)
+    if (settings.replyStyle === 'mini' && !composeOpen) return openReplyBar(entry, kind)
     if (kind === 'reply') replyTo(entry)
     else if (kind === 'all') replyAllTo(entry)
     else forwardInbound(quickReplyTarget(entry))
@@ -6392,7 +6496,7 @@ export default function DevMailPage() {
       const target = event.target as HTMLElement
       const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable
       if (event.key === 'Escape') {
-        if (composeOpen) closeCompose()
+        if (composeOpen && !composeMinimised) closeCompose()
         else if (filesOpen) setFilesOpen(false)
         else if (settingsOpen) closeSettings()
         else if (threadOpening || openFailed) { cancelThreadOpen(); setReaderOpenMobile(false) }
@@ -6404,7 +6508,7 @@ export default function DevMailPage() {
       // or the system — copy, select all, find, reload — and claiming it broke both that and
       // this: cmd+C opened the composer instead of copying the message you had selected.
       if (event.metaKey || event.ctrlKey || event.altKey) return
-      if (typing || composeOpen || !isLoggedIn) return
+      if (typing || (composeOpen && !composeMinimised) || !isLoggedIn) return
       if (event.key === '/') {
         event.preventDefault()
         document.querySelector<HTMLInputElement>(`.${styles.search} input`)?.focus()
@@ -6412,7 +6516,7 @@ export default function DevMailPage() {
       }
       if (event.key === 'c') {
         event.preventDefault()
-        openCompose()
+        pressCompose()
         return
       }
       if (event.key === 'j' || event.key === 'ArrowDown') {
@@ -8547,7 +8651,7 @@ export default function DevMailPage() {
                 </div>
               )
             }
-            if (!replyBar && !quickReply.trim() && !replyHtmlDirty) return null
+            if (composeOpen || (!replyBar && !quickReply.trim() && !replyHtmlDirty)) return null
             const replyDraft = buildReplyDraft(inbound)
             const replyEffHtml = buildEmailHtml(replyDraft, signatureHtml, fontCss, defaultFont)
             const replyEffText = buildEmailText(replyDraft, signatureText)
@@ -9515,7 +9619,7 @@ export default function DevMailPage() {
             {ICONS.close}
           </button>
         </div>
-        <button className={styles.composeBtn} onClick={() => { openCompose(); setRailOpen(false) }}>
+        <button className={styles.composeBtn} data-compose-keep onClick={() => { pressCompose(); setRailOpen(false) }}>
           <span className={styles.composePen}>{ICONS.pencil}</span>
           <span className={styles.railLabel}>Compose</span>
         </button>
@@ -10224,46 +10328,117 @@ export default function DevMailPage() {
       )}
 
       {!composeOpen && !readerOpenMobile && (
-        <button className={styles.fab} onClick={() => openCompose()} aria-label="Compose">
+        <button className={styles.fab} data-compose-keep onClick={pressCompose} aria-label="Compose">
           {ICONS.pencil}
         </button>
       )}
 
+      {(parkedComposes.length > 0 || composeOpen) && (() => {
+        const openAllowance = composeHasRoom() ? MAX_OPEN_COMPOSE - (composeOpen && !composeMinimised ? 1 : 0) : 0
+        let openLeft = openAllowance
+        const shown = [...parkedComposes].reverse().map(entry => {
+          const open = !entry.minimised && openLeft > 0
+          if (open) openLeft -= 1
+          return { entry, open }
+        }).reverse()
+        if (!shown.length) return null
+        return (
+          <div
+            className={`${styles.composeDock} ${composeOpen && composeExpanded && !composeMinimised ? styles.composeDockBeside : ''} ${composeOpen && !composeExpanded && !composeMinimised ? styles.composeDockDocked : ''} ${composeOpen && composeMinimised ? styles.composeDockMin : ''}`}
+            data-compose-keep
+          >
+            {shown.map(({ entry, open }) => {
+              const title = entry.data.subject.trim() || 'New message'
+              return (
+                <div key={entry.key} className={`${styles.parkedCompose} ${open ? styles.parkedComposeOpen : ''}`}>
+                  <div className={styles.composeHead} onClick={() => restoreParkedCompose(entry.key)}>
+                    <span className={styles.parkedTitle}>{title}</span>
+                    <div className={styles.composeHeadActions} onClick={event => event.stopPropagation()}>
+                      <button
+                        type="button"
+                        className={styles.composeIconBtn}
+                        aria-label={open ? 'Minimise' : 'Open'}
+                        title={open ? 'Minimise' : 'Open'}
+                        onClick={() => {
+                          if (open) setParkedComposes(current => current.map(parked => (parked.key === entry.key ? { ...parked, minimised: true } : parked)))
+                          else restoreParkedCompose(entry.key)
+                        }}
+                      >
+                        {open ? ICONS.minimise : ICONS.expand}
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.composeIconBtn}
+                        aria-label="Close (kept in Drafts)"
+                        title="Close (kept in Drafts)"
+                        onClick={() => setParkedComposes(current => current.filter(parked => parked.key !== entry.key))}
+                      >
+                        {ICONS.close}
+                      </button>
+                    </div>
+                  </div>
+                  {open && (
+                    <button type="button" className={styles.parkedBody} onClick={() => restoreParkedCompose(entry.key)}>
+                      <span className={styles.parkedLine}><strong>To</strong> {entry.data.to.map(parseAddress).join(', ') || '—'}</span>
+                      <span className={styles.parkedText}>{htmlToPlainText(entry.data.bodyHtml) || entry.data.markdown || ' '}</span>
+                      {entry.attachments.length > 0 && (
+                        <span className={styles.parkedLine}>{ICONS.attach} {entry.attachments.length === 1 ? '1 file' : `${entry.attachments.length} files`}</span>
+                      )}
+                    </button>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        )
+      })()}
+
       {composeOpen && (
         <>
-          {/* Expanded, this is a pane of the app, not a dialog over it: no backdrop, no
-              click-outside-to-close, and not announced as modal — a screen reader should be
-              able to move out to the rest of the page. Shrunk, it floats and behaves as one. */}
-          {!composeExpanded && <div className={styles.composeScrim} onClick={closeCompose} />}
           <div
-            className={`${styles.compose} ${composeExpanded ? styles.composeExpanded : ''} ${composeFull ? styles.composeFull : ''}`}
-            role={composeExpanded ? 'region' : 'dialog'}
-            aria-modal={composeExpanded ? undefined : true}
+            ref={composeRef}
+            className={`${styles.compose} ${composeExpanded && !composeMinimised ? styles.composeExpanded : ''} ${composeFull && !composeMinimised ? styles.composeFull : ''} ${composeMinimised ? styles.composeMin : ''}`}
+            role="region"
             aria-label="Compose email"
             data-composing
           >
-            <div className={styles.composeHead}>
-              <h2 className={styles.composeTitle}>New message</h2>
-              <span className={styles.composeHint}>
-                drafts autosave<span className={styles.composeHintKeys}> · Esc to close</span>
-              </span>
-              <div className={styles.composeHeadActions}>
+            <div
+              className={styles.composeHead}
+              onClick={composeMinimised ? () => setComposeMinimised(false) : undefined}
+            >
+              <h2 className={styles.composeTitle}>{composeMinimised ? compose.subject.trim() || 'New message' : 'New message'}</h2>
+              {!composeMinimised && (
+                <span className={styles.composeHint}>
+                  drafts autosave<span className={styles.composeHintKeys}> · Esc to close</span>
+                </span>
+              )}
+              <div className={styles.composeHeadActions} onClick={event => event.stopPropagation()}>
                 <button
-                  className={styles.composeExpandBtn}
-                  onClick={() => setComposeExpanded(open => !open)}
+                  className={styles.composeIconBtn}
+                  onClick={() => setComposeMinimised(minimised => !minimised)}
                   type="button"
-                  aria-pressed={composeExpanded}
-                  aria-label={composeExpanded ? 'Shrink back to a panel' : 'Open full width'}
-                  title={composeExpanded ? 'Shrink back to a panel' : 'Open full width'}
+                  aria-label={composeMinimised ? 'Open' : 'Minimise'}
+                  title={composeMinimised ? 'Open' : 'Minimise'}
                 >
-                  <span className={styles.composeExpandGlyph} aria-hidden>{composeExpanded ? '\u21f2' : '\u21f1'}</span>
-                  {composeExpanded ? 'Shrink' : 'Full width'}
+                  {composeMinimised ? ICONS.expand : ICONS.minimise}
                 </button>
-                <button className={styles.composeDiscard} onClick={discardCompose}>
-                  Discard
+                {!composeMinimised && (
+                  <button
+                    className={`${styles.composeIconBtn} ${styles.composeExpandBtn}`}
+                    onClick={() => setComposeExpanded(open => !open)}
+                    type="button"
+                    aria-pressed={composeExpanded}
+                    aria-label={composeExpanded ? 'Shrink back to a panel' : 'Open full width'}
+                    title={composeExpanded ? 'Shrink back to a panel' : 'Open full width'}
+                  >
+                    {composeExpanded ? ICONS.shrink : ICONS.expand}
+                  </button>
+                )}
+                <button className={`${styles.composeIconBtn} ${styles.composeIconDanger}`} onClick={discardCompose} type="button" aria-label="Discard" title="Discard">
+                  {ICONS.trash}
                 </button>
-                <button className={styles.composeClose} onClick={closeCompose}>
-                  Close
+                <button className={styles.composeIconBtn} onClick={closeCompose} type="button" aria-label="Close" title="Close (kept in Drafts)">
+                  {ICONS.close}
                 </button>
               </div>
             </div>

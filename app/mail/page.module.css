@@ -2159,13 +2159,6 @@
 .quickReplySend svg { width: 18px; height: 18px; }
 
 /* ── Compose ─────────────────────────────────────────────── */
-.composeScrim {
-  position: fixed;
-  inset: 0;
-  top: var(--status-offset, 0px);
-  background: rgba(5, 3, 9, .55);
-  z-index: 420;
-}
 /* Expanded: the composer takes the reader pane instead of floating over the corner. */
 /* ── Rich text editor ─────────────────────────────────────────────────────── */
 .rte {
@@ -2417,17 +2410,6 @@
 .rteSurface hr { border: 0; border-top: 1px solid var(--nc-line-2); margin: 20px 0; }
 
 
-.composeExpandBtn {
-  padding: 6px 11px;
-  border-radius: 8px;
-  border: 1px solid var(--nc-line-1);
-  background: transparent;
-  color: var(--nc-fg-2);
-  font: 600 12px/1 var(--nc-font-sans);
-  cursor: pointer;
-}
-.composeExpandBtn:hover { border-color: var(--nc-violet-500); color: var(--nc-fg-1); }
-.composeExpandGlyph { font-size: 13px; line-height: 1; }
 
 /* What will be appended on send, shown so the composer does not look signature-less. */
 .composeSignature {
@@ -2561,29 +2543,100 @@
   align-items: center;
   gap: 16px;
 }
-.composeDiscard {
+.composeIconBtn {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
   border: none;
+  border-radius: 8px;
   background: transparent;
-  color: var(--nc-danger);
-  font: 600 13px/1 var(--nc-font-sans);
-  text-decoration: underline;
-  text-underline-offset: 3px;
+  color: var(--nc-fg-2);
   cursor: pointer;
-  padding: 4px 2px;
-  transition: color var(--dur-fast) var(--nc-ease-out);
+  transition: color var(--dur-fast) var(--nc-ease-out), background-color var(--dur-fast) var(--nc-ease-out);
 }
-.composeDiscard:hover { color: var(--nc-danger-soft); }
-.composeClose {
+.composeIconBtn svg { width: 16px; height: 16px; }
+.composeIconBtn:hover { color: var(--nc-fg-1); background: var(--nc-ink-3); }
+.composeIconDanger:hover { color: var(--nc-danger); }
+.composeHead .composeHeadActions { gap: 2px; }
+.composeMin {
+  top: auto;
+  bottom: 0;
+  width: min(300px, calc(100vw / var(--ui-zoom, 1) - 48px));
+  border-bottom: none;
+  border-radius: var(--radius-card) var(--radius-card) 0 0;
+  animation: none;
+}
+.composeMin > :not(.composeHead) { display: none; }
+.composeMin .composeHead { cursor: pointer; padding: 8px 8px 8px 16px; border-bottom: none; }
+.composeMin .composeTitle { overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1 1 auto; }
+.composeDock {
+  position: fixed;
+  bottom: 0;
+  right: 24px;
+  z-index: 425;
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  max-width: calc(100vw / var(--ui-zoom, 1) - 48px);
+}
+.composeDockDocked { right: calc(700px + 36px); bottom: 24px; }
+@media (max-width: 1399px) {
+  .composeDockDocked { right: 24px; bottom: 0; }
+}
+.composeDockMin { right: calc(300px + 36px); }
+.composeDockBeside { right: auto; left: calc(var(--rail-w, 236px) + 12px); max-width: calc(var(--list-w, 400px) - 24px); }
+.parkedCompose {
+  width: 240px;
+  display: flex;
+  flex-direction: column;
+  background: var(--nc-ink-1);
+  border: 1px solid var(--nc-line-2);
+  border-bottom: none;
+  border-radius: var(--radius-card) var(--radius-card) 0 0;
+  box-shadow: 0 20px 50px -24px rgba(0,0,0,.7);
+  overflow: hidden;
+}
+@media (min-width: 1400px) {
+  .composeDockDocked .parkedCompose { border-bottom: 1px solid var(--nc-line-2); border-radius: var(--radius-card); }
+}
+.parkedComposeOpen { width: 320px; }
+.parkedCompose .composeHead { cursor: pointer; padding: 8px 8px 8px 14px; border-bottom: none; }
+.parkedComposeOpen .composeHead { border-bottom: 1px solid var(--nc-line-1); }
+.parkedTitle {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 600 13px/1.2 var(--nc-font-sans);
+  color: var(--nc-fg-1);
+}
+.parkedBody {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 300px;
+  padding: 12px 14px;
   border: none;
   background: transparent;
   color: var(--nc-fg-2);
-  font: 600 13px/1 var(--nc-font-sans);
-  cursor: pointer;
-  padding: 4px 6px;
-  border-radius: 7px;
-  transition: color var(--dur-fast) var(--nc-ease-out), background-color var(--dur-fast) var(--nc-ease-out);
+  font: 400 13px/1.5 var(--nc-font-sans);
+  text-align: left;
+  cursor: text;
+  overflow: hidden;
 }
-.composeClose:hover { color: var(--nc-fg-1); background: var(--nc-ink-3); }
+.parkedLine { display: inline-flex; align-items: center; gap: 6px; color: var(--nc-fg-3); font-size: 12px; }
+.parkedLine svg { width: 13px; height: 13px; }
+.parkedLine strong { color: var(--nc-fg-2); font-weight: 600; }
+.parkedText {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  white-space: pre-wrap;
+  -webkit-mask-image: linear-gradient(to bottom, #000 70%, transparent);
+  mask-image: linear-gradient(to bottom, #000 70%, transparent);
+}
 .composePen {
   display: inline-flex;
 }
@@ -5180,8 +5233,7 @@
 .threadMsg:nth-child(6) { animation-delay: .43s; }
 .threadMsgBody { animation: ncFadeIn .4s var(--nc-ease-out) backwards; }
 
-.composeScrim { animation: ncScrimIn .3s var(--nc-ease-out) backwards; }
-.compose:not(.composeExpanded) { animation: ncComposeIn .42s var(--nc-ease-spring) backwards; }
+.compose:not(.composeExpanded):not(.composeMin) { animation: ncComposeIn .42s var(--nc-ease-spring) backwards; }
 .toast { animation: ncToastIn .45s var(--nc-ease-spring) backwards; }
 .sendingCard { animation: ncSlideLeft .4s var(--nc-ease-spring) backwards; }
 
@@ -8290,6 +8342,15 @@
     max-height: 80dvh;
     border-radius: 18px 18px 0 0;
   }
+  .compose.composeMin {
+    height: auto;
+    width: min(300px, calc(100vw - 24px));
+    right: 12px;
+  }
+  .composeDock { right: 12px; flex-direction: column; align-items: stretch; gap: 0; }
+  .composeDockMin { right: 12px; bottom: 47px; }
+  .parkedCompose,
+  .parkedComposeOpen { width: min(300px, calc(100vw - 24px)); border-radius: var(--radius-card) var(--radius-card) 0 0; }
   .listHead {
     padding-right: 106px;
   }
