@@ -154,6 +154,7 @@ export function designsForDark(html: string): boolean {
 const OWN_SCHEME_STYLE = String.raw`<style>:root\{color-scheme:light dark;supported-color-schemes:light dark\}@media \(prefers-color-scheme: (?:dark|light)\)\{[^<]*\}<\/style>`
 const OWN_SCHEME_META = /<meta name="(?:color-scheme|supported-color-schemes)" content="light dark">/gi
 const OWN_WRAPPER_START = /^\s*<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark">/i
+const DOCUMENT_START = /^\s*(?:<!--[\s\S]*?-->\s*)*(?:<!doctype[^>]*>\s*)?<(?:html|head)[\s>]/i
 const ownSchemeBlocks = (html: string) => html.match(new RegExp(OWN_SCHEME_STYLE, 'gi'))?.length ?? 0
 
 /**
@@ -250,9 +251,20 @@ export function adaptiveEmail(source: string, base: SchemeBase = 'light'): strin
   const head =
     '<meta name="color-scheme" content="light dark"><meta name="supported-color-schemes" content="light dark">' +
     `<style>:root{color-scheme:light dark;supported-color-schemes:light dark}@media (prefers-color-scheme: ${other}){${css}}</style>`
-  if (/<head[\s>]/i.test(output)) return output.replace(/<head([^>]*)>/i, `<head$1>${head}`)
-  if (/<html[\s>]/i.test(output)) return output.replace(/<html([^>]*)>/i, `<html$1><head>${head}</head>`)
-  return `<!doctype html><html><head><meta charset="utf-8">${head}</head><body>${output}</body></html>`
+  if (DOCUMENT_START.test(output)) {
+    if (/<head[\s>]/i.test(output)) return output.replace(/<head([^>]*)>/i, `<head$1>${head}`)
+    return output.replace(/<html([^>]*)>/i, `<html$1><head>${head}</head>`)
+  }
+  // A document carried part way down, as a forward of a Gmail message is: its wrappers go, and
+  // what its head held joins ours, so the scheme block sits at the top where clients read it.
+  const carried: string[] = []
+  const flat = output
+    .replace(/<head\b[^>]*>([\s\S]*?)<\/head>/gi, (_head, inner: string) => {
+      carried.push(inner.replace(/<meta charset[^>]*>/gi, ''))
+      return ''
+    })
+    .replace(/<!doctype[^>]*>|<\/?(?:html|body)\b[^>]*>/gi, '')
+  return `<!doctype html><html><head><meta charset="utf-8">${head}${carried.join('')}</head><body>${flat}</body></html>`
 }
 
 // The reader's theme decides, not the device's: a dark app on a light device still gets the dark design.

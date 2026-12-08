@@ -782,6 +782,8 @@ function cleanSnippet(raw: string): string {
   return raw
     .replace(/\[?\s*data:[a-z]+\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=\s]+\]?/gi, ' ')
     .replace(/\bcid:[^\s"'>]+/gi, ' ')
+    .replace(/\s*<(?:https?|mailto):[^>\s]*>/gi, '')
+    .replace(/\*([^*\n]{1,80})\*/g, '$1')
     .replace(/https?:\/\/\S{120,}/gi, ' ')
     .replace(/&nbsp;/gi, ' ')
     .replace(/&amp;/gi, '&')
@@ -4238,7 +4240,7 @@ export default function DevMailPage() {
                 kind: 'inbound' as const,
                 primary: senders.length > 1 ? `${senders.slice(0, 2).join(', ')}${senders.length > 2 ? ` +${senders.length - 2}` : ''}` : (thread.senders[0] ?? ''),
                 subject: thread.subject,
-                snippet: thread.snippet.slice(0, 120),
+                snippet: cleanSnippet(thread.snippet).slice(0, 120),
                 time: formatRelative(thread.latestAt, now),
                 unread: thread.unreadCount > 0,
                 starred: thread.starredCount > 0,
@@ -5330,6 +5332,8 @@ export default function DevMailPage() {
     const fallback = selectedInbound?.owner || (mailbox !== 'all' ? mailbox : account?.address) || undefined
     setDraftMailbox(mailboxAll ? (existing?.mailbox ?? fallback)?.toLowerCase() : undefined)
     setComposeOpen(true)
+    const field = data?.to?.length ? '.ProseMirror' : 'input[name="vela-recipient-search"]'
+    window.setTimeout(() => composeRef.current?.querySelector<HTMLElement>(field)?.focus(), 80)
   }
 
   const closeCompose = () => {

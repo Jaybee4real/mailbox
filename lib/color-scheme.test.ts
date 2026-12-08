@@ -60,3 +60,8 @@ const resent = adaptiveEmail(forwarded)
 assert.equal((resent.match(/@media \(prefers-color-scheme: dark\)/g) ?? []).length, 1, 'one scheme block for the whole message')
 assert.match(resent, /<p class="nc-d\d+" style="color:#030712">Hello there<\/p>/, 'the new text is adapted too')
 assert.ok(!nestsAdaptive(resent))
+
+const gmailForward = adaptiveEmail('<p style="color:#030712">Note</p><html><head><style>.x{margin:0}</style></head><body><div dir="auto">Comment</div></body></html><br><div class="gmail_attr">Forwarded</div>')
+assert.match(gmailForward, /^<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme"/, 'the scheme block sits at the top, not inside the carried document')
+assert.ok(gmailForward.includes('<style>.x{margin:0}</style></head>'), 'the carried head joins ours')
+assert.equal((gmailForward.match(/<html|<body/g) ?? []).length, 2, 'one document wraps the whole message')
