@@ -39,3 +39,5 @@ Decisions the owner has made (2026-12-08):
 Decisions the owner has made (2026-12-09):
 - **Keyboard shortcuts** follow Gmail's keys and, as in Gmail, start switched off; Settings → Writing & reading turns them on. U goes back to the list, Shift+U marks unread and Shift+I marks read. Esc, the arrow keys, ⌘/Ctrl+Enter, ⌘/Ctrl+Z (undo the last action or a send in its undo window) and ⌘/Ctrl+A (select every conversation in the folder) work with the switch off. ? shows every shortcut.
 - **List width**: with no message open, the list can be dragged out to 70% of the space beside the menu; opening a message still folds it back to its reading width.
+- **Minimised compose panels** show their subject, To and the start of the message, not only a title bar, and a click anywhere on one continues it, growing from where it sat. When the minimised panels do not fit, their row scrolls sideways.
+- **Nothing open**: the empty reader shows the mailbox's logo, a short line and a "Did you know?" card that changes tip every 5 seconds, pauses while the pointer is over it, and shows its time left as a bar.

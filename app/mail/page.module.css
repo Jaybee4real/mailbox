@@ -487,22 +487,27 @@
   content: '';
   position: absolute;
   top: 50%;
-  left: 1px;
+  left: -1px;
   transform: translateY(-50%);
-  width: 8px;
-  height: 36px;
+  width: 12px;
+  height: 52px;
   /* Above the line below, so the grip reads as one object rather than a pill with a
      rule drawn through it. */
   z-index: 1;
   border-radius: 999px;
   border: 1px solid var(--nc-line-2);
   background-color: var(--nc-ink-3);
-  background-image: radial-gradient(circle at center, var(--nc-fg-3) 1.1px, transparent 1.6px);
-  background-size: 100% 7px;
+  background-image:
+    radial-gradient(circle at 3px center, var(--nc-fg-2) 1.1px, transparent 1.6px),
+    radial-gradient(circle at 7px center, var(--nc-fg-2) 1.1px, transparent 1.6px);
+  background-size: 100% 8px;
+  background-position: 0 4px;
   background-repeat: repeat-y;
+  box-shadow: 0 2px 8px -2px rgba(0, 0, 0, .35);
   transition:
     background-color var(--dur-fast) var(--nc-ease-out),
-    border-color var(--dur-fast) var(--nc-ease-out);
+    border-color var(--dur-fast) var(--nc-ease-out),
+    height var(--dur-fast) var(--nc-ease-out);
 }
 .listResize::after {
   content: '';
@@ -512,14 +517,18 @@
   left: 4px;
   width: 2px;
   z-index: 0;
-  background: var(--nc-violet-500);
-  opacity: 0;
-  transition: opacity var(--dur-fast) var(--nc-ease-out);
+  background: var(--nc-line-2);
+  opacity: .6;
+  transition: opacity var(--dur-fast) var(--nc-ease-out), background-color var(--dur-fast) var(--nc-ease-out);
 }
 .listResize:hover::after,
-.listResize:active::after { opacity: 1; }
+.listResize:active::after {
+  opacity: 1;
+  background: var(--nc-violet-500);
+}
 .listResize:hover::before,
 .listResize:active::before {
+  height: 68px;
   border-color: var(--nc-violet-500);
   background-color: var(--nc-ink-1);
 }
@@ -1480,6 +1489,146 @@
   padding: 48px 24px;
   text-align: center;
 }
+.emptyIntro {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.emptyLogo {
+  width: 56px;
+  height: 56px;
+  object-fit: contain;
+  margin-bottom: 6px;
+  border-radius: 14px;
+}
+.emptyLink {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--nc-accent-fg-2);
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+  text-underline-offset: 3px;
+}
+.emptyLink:hover { color: var(--nc-accent-fg); text-decoration-color: currentColor; }
+
+.tipCard {
+  position: relative;
+  width: min(100%, 440px);
+  margin-top: 28px;
+  padding: 16px 18px 18px;
+  border: 1px solid var(--nc-line-1);
+  border-radius: 14px;
+  background: var(--nc-ink-2);
+  text-align: left;
+  overflow: hidden;
+  transition: border-color var(--dur-fast) var(--nc-ease-out);
+}
+.tipCardHeld { border-color: var(--nc-line-2); }
+.tipHead {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.tipEyebrow {
+  font: 600 11px/1 var(--nc-font-sans);
+  letter-spacing: .07em;
+  text-transform: uppercase;
+  color: var(--nc-accent-fg-2);
+}
+.tipTopic {
+  font: 600 13px/1.2 var(--nc-font-sans);
+  color: var(--nc-fg-1);
+}
+.tipCount {
+  margin-left: auto;
+  font: 500 11px/1 var(--nc-font-mono);
+  color: var(--nc-fg-3);
+  font-variant-numeric: tabular-nums;
+}
+.tipBody {
+  margin: 0;
+  min-height: 3.3em;
+  font: 400 13.5px/1.65 var(--nc-font-sans);
+  color: var(--nc-fg-2);
+  text-wrap: pretty;
+  animation: ncTipIn .38s cubic-bezier(.22, 1, .36, 1) both;
+}
+.tipBody kbd {
+  display: inline-block;
+  min-width: 18px;
+  padding: 0 5px;
+  border: 1px solid var(--nc-line-2);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--nc-ink-1);
+  font: 500 11.5px/1.55 var(--nc-font-mono);
+  color: var(--nc-fg-1);
+  text-align: center;
+}
+.tipFoot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+.tipNav { display: flex; gap: 4px; }
+.tipNavBtn {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--nc-line-1);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--nc-fg-2);
+  font: 500 16px/1 var(--nc-font-sans);
+  cursor: pointer;
+  transition: color var(--dur-fast) var(--nc-ease-out), border-color var(--dur-fast) var(--nc-ease-out);
+}
+.tipNavBtn:hover { color: var(--nc-fg-1); border-color: var(--nc-line-2); }
+.tipAction {
+  padding: 5px 10px;
+  border: 1px solid color-mix(in srgb, var(--nc-violet-500) 45%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--nc-violet-500) 12%, transparent);
+  color: var(--nc-accent-fg);
+  font: 600 12.5px/1.2 var(--nc-font-sans);
+  cursor: pointer;
+}
+.tipAction:hover { background: color-mix(in srgb, var(--nc-violet-500) 20%, transparent); }
+.tipHeldHint {
+  margin-left: auto;
+  font: 400 11.5px/1 var(--nc-font-sans);
+  color: var(--nc-fg-3);
+}
+.tipTrack {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: var(--nc-line-1);
+}
+.tipProgress {
+  display: block;
+  height: 100%;
+  transform-origin: left center;
+  background: var(--nc-violet-500);
+  animation-name: ncTipProgress;
+  animation-timing-function: linear;
+  animation-fill-mode: both;
+}
+@keyframes ncTipProgress { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes ncTipIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .tipBody { animation: none; }
+}
+
 .emptyHex {
   width: 22px;
   height: 25px;
@@ -2587,7 +2736,9 @@
   border-radius: var(--radius-card) var(--radius-card) 0 0;
   animation: none;
 }
-.composeMin > :not(.composeHead) { display: none; }
+.composeMin > :not(.composeHead):not(.composeMinPreview) { display: none; }
+.compose .composeMinPreview { height: auto; max-height: 132px; gap: 5px; padding: 10px 16px 12px; cursor: pointer; }
+.compose:not(.composeMin) .composeMinPreview { display: none; }
 .composeMin .composeHead { cursor: pointer; padding: 8px 8px 8px 16px; border-bottom: none; }
 .composeMin .composeTitle { overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1 1 auto; }
 .composeDock {
@@ -2599,6 +2750,12 @@
   align-items: flex-end;
   gap: 12px;
   max-width: calc(100vw / var(--ui-zoom, 1) - 48px);
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  scrollbar-width: thin;
+  padding-top: 12px;
 }
 .composeDockDocked { right: calc(var(--compose-w, 700px) + 36px); bottom: 24px; }
 .composeGrip {
@@ -2606,9 +2763,50 @@
   z-index: 2;
   touch-action: none;
 }
-.composeGripLeft { top: 14px; bottom: 0; left: 0; width: 6px; cursor: ew-resize; }
-.composeGripTop { top: 0; left: 14px; right: 0; height: 6px; cursor: ns-resize; }
-.composeGripCorner { top: 0; left: 0; width: 14px; height: 14px; cursor: nwse-resize; }
+.composeGripLeft { top: 18px; bottom: 0; left: 0; width: 8px; cursor: ew-resize; }
+.composeGripTop { top: 0; left: 18px; right: 0; height: 8px; cursor: ns-resize; }
+.composeGripCorner { top: 0; left: 0; width: 18px; height: 18px; cursor: nwse-resize; }
+.composeGripLeft::before,
+.composeGripTop::before {
+  content: '';
+  position: absolute;
+  border-radius: 999px;
+  background: var(--nc-fg-3);
+  opacity: .45;
+  transition: opacity var(--dur-fast) var(--nc-ease-out), background-color var(--dur-fast) var(--nc-ease-out);
+}
+.composeGripLeft::before { top: 50%; left: 2px; width: 3px; height: 36px; transform: translateY(-50%); }
+.composeGripTop::before { left: 50%; top: 2px; width: 36px; height: 3px; transform: translateX(-50%); }
+.composeGripLeft::after,
+.composeGripTop::after {
+  content: '';
+  position: absolute;
+  background: var(--nc-violet-500);
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--nc-ease-out);
+}
+.composeGripLeft::after { top: 0; bottom: 0; left: 0; width: 2px; }
+.composeGripTop::after { left: 0; right: 0; top: 0; height: 2px; }
+.composeGripCorner::before {
+  content: '';
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: 9px;
+  height: 9px;
+  background:
+    radial-gradient(circle at 1.5px 1.5px, var(--nc-fg-2) 1.2px, transparent 1.6px),
+    radial-gradient(circle at 5.5px 1.5px, var(--nc-fg-2) 1.2px, transparent 1.6px),
+    radial-gradient(circle at 1.5px 5.5px, var(--nc-fg-2) 1.2px, transparent 1.6px);
+  opacity: .7;
+  transition: opacity var(--dur-fast) var(--nc-ease-out);
+}
+.composeGrip:hover::after,
+.composeGrip:active::after,
+.composeGrip:hover::before,
+.composeGrip:active::before { opacity: 1; }
+.composeGripLeft:hover::before,
+.composeGripTop:hover::before { background: var(--nc-violet-500); }
 @media (max-width: 1399px) {
   .composeDockDocked { right: 24px; bottom: 0; }
 }
@@ -2616,6 +2814,9 @@
 .composeDockBeside { right: auto; left: calc(var(--rail-w, 236px) + 12px); max-width: calc(var(--list-w, 400px) - 24px); }
 .parkedCompose {
   width: 240px;
+  flex-shrink: 0;
+  scroll-snap-align: end;
+  animation: ncParkIn .32s cubic-bezier(.22, 1, .36, 1) both;
   display: flex;
   flex-direction: column;
   background: var(--nc-ink-1);
@@ -2629,8 +2830,11 @@
   .composeDockDocked .parkedCompose { border-bottom: 1px solid var(--nc-line-2); border-radius: var(--radius-card); }
 }
 .parkedComposeOpen { width: 320px; }
-.parkedCompose .composeHead { cursor: pointer; padding: 8px 8px 8px 14px; border-bottom: none; }
-.parkedComposeOpen .composeHead { border-bottom: 1px solid var(--nc-line-1); }
+.parkedCompose .composeHead { cursor: pointer; padding: 8px 8px 8px 14px; border-bottom: 1px solid var(--nc-line-1); }
+.parkedCompose:hover { border-color: var(--nc-violet-500); }
+.parkedCompose .parkedBody { height: 112px; gap: 5px; padding: 10px 14px; cursor: pointer; }
+.parkedComposeOpen .parkedBody { height: 300px; gap: 8px; padding: 12px 14px; cursor: text; }
+@keyframes ncParkIn { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
 .parkedTitle {
   flex: 1 1 auto;
   min-width: 0;
@@ -2654,8 +2858,18 @@
   cursor: text;
   overflow: hidden;
 }
-.parkedLine { display: inline-flex; align-items: center; gap: 6px; color: var(--nc-fg-3); font-size: 12px; }
-.parkedLine svg { width: 13px; height: 13px; }
+.parkedLine {
+  display: block;
+  flex-shrink: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--nc-fg-3);
+  font-size: 12px;
+}
+.parkedLine svg { width: 13px; height: 13px; vertical-align: -2px; margin-right: 4px; }
+.parkedLine strong { margin-right: 4px; }
 .parkedLine strong { color: var(--nc-fg-2); font-weight: 600; }
 .parkedText {
   flex: 1;

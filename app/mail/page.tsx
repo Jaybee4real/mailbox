@@ -79,6 +79,7 @@ import { readDeepLink, spacedCode, type DeepLink } from '@/lib/deep-links'
 import { startProductAnalytics } from '@/lib/monitoring.client'
 import { parseAddress, replyAllFor, replyFor } from './recipients'
 import { quoteDate, quoteSender, readerDate, senderLabel } from './mail-format'
+import TipCarousel, { type Tip } from './TipCarousel'
 import { SHORTCUT_SHEET, resolveShortcut, type Chord, type ShortcutAction } from './shortcuts'
 import LinkSettings, { defaultLinkSettings, linkSettingsFromShare, linkSettingsPayload, linkSummary, linkTerms, type LinkSettingsValue } from './LinkSettings'
 import { shareGate, type ShareAccess } from '@/lib/share-policy'
@@ -5378,9 +5379,13 @@ export default function DevMailPage() {
     setComposeOpen(true)
   }
 
-  const restoreParkedCompose = (key: string) => {
+  const composeFromRect = useRef<DOMRect | null>(null)
+  const [composeRestoreSeq, setComposeRestoreSeq] = useState(0)
+  const restoreParkedCompose = (key: string, from?: Element | null) => {
     const entry = parkedComposes.find(parked => parked.key === key)
     if (!entry || !parkActiveCompose()) return
+    composeFromRect.current = from?.closest(`.${styles.parkedCompose}`)?.getBoundingClientRect() ?? null
+    setComposeRestoreSeq(seq => seq + 1)
     setParkedComposes(current => current.filter(parked => parked.key !== key))
     setCompose(entry.data)
     setAttachments(entry.attachments)
@@ -5457,7 +5462,8 @@ export default function DevMailPage() {
       composeRect.current = null
       return
     }
-    const before = composeRect.current
+    const before = composeFromRect.current ?? composeRect.current
+    composeFromRect.current = null
     const after = panel.getBoundingClientRect()
     composeRect.current = after
     if (!before || !after.width || !after.height || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
@@ -5470,7 +5476,7 @@ export default function DevMailPage() {
       ],
       { duration: 320, easing: 'cubic-bezier(.22, 1, .36, 1)' },
     )
-  }, [composeOpen, composeExpanded, composeMinimised])
+  }, [composeOpen, composeExpanded, composeMinimised, composeRestoreSeq])
 
   const discardCompose = async () => {
     if (composeHasWork()) {
@@ -9863,11 +9869,41 @@ export default function DevMailPage() {
         </>
       )
     }
+    const shortcutsOn = Boolean(settings.keyboardShortcuts)
+    const openMailSettings = () => {
+      setSettingsTab('mail')
+      setSettingsOpen(true)
+    }
+    const tips: Tip[] = [
+      shortcutsOn
+        ? { id: 'keys', topic: 'Keyboard shortcuts', body: <>Press <kbd>?</kbd> to see every shortcut. <kbd>e</kbd> archives, <kbd>g</kbd> then <kbd>i</kbd> goes to the Inbox.</>, action: { label: 'Show shortcuts', run: () => setShortcutsOpen(true) } }
+        : { id: 'keys', topic: 'Keyboard shortcuts', body: <>Gmail&rsquo;s keyboard shortcuts work here too. Turn them on in Settings, then press <kbd>?</kbd> to see them all.</>, action: { label: 'Turn them on', run: openMailSettings } },
+      { id: 'resize', topic: 'Resize the list', body: <>Drag the grip on the list&rsquo;s right edge. With nothing open it can take up to 70% of the screen; double-click the grip to reset it.</> },
+      { id: 'undo', topic: 'Undo', body: <>Archived or deleted the wrong thing? Press <kbd>{modKey} Z</kbd>, or Undo on the note that appears at the bottom.</> },
+      { id: 'select', topic: 'Select everything', body: <>Press <kbd>{modKey} A</kbd> to select every conversation in this folder, then archive, delete or mark them in one go.</> },
+      { id: 'search', topic: 'Search', body: <>Narrow a search with <kbd>is:unread</kbd>, <kbd>has:attachment</kbd>, <kbd>from:</kbd> and <kbd>to:</kbd>.</> },
+      { id: 'compose', topic: 'Drafts', body: <>Minimise a message to keep writing later. Drafts save as you type, and each one waits at the bottom of the screen.</> },
+      { id: 'composeSize', topic: 'Compose size', body: <>Drag the compose panel&rsquo;s left or top edge, or its top-left corner, to resize it. Double-click a grip to reset.</> },
+      { id: 'send', topic: 'Undo send', body: <>Every message waits a few seconds before it goes, so you can still take it back. Pick the wait under Send.</> },
+      { id: 'snooze', topic: 'Snooze', body: <>Snooze a conversation and it leaves the Inbox, then comes back at the time you pick.</> },
+      { id: 'show', topic: 'Show only', body: <>The filter menu in every folder can show only unread mail or mail with files.</> },
+    ]
+    const mailboxLogo = settings.signatureLogo || companyLogo || CLIENT_BRAND.markUrl
     return (
       <div className={styles.readerEmpty}>
-        <span className={styles.emptyHex} />
-        <p className={styles.emptyTitle}>Nothing open</p>
-        <p className={styles.emptySub}>Pick a message from the list, or press C to write one.</p>
+        <div className={styles.emptyIntro}>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img className={styles.emptyLogo} src={mailboxLogo} alt="" />
+          <p className={styles.emptyTitle}>Nothing open</p>
+          <p className={styles.emptySub}>
+            Pick a conversation from the list to read it here, or{' '}
+            <button type="button" className={styles.emptyLink} onClick={pressCompose}>
+              write a new message
+            </button>
+            .
+          </p>
+        </div>
+        <TipCarousel tips={tips} />
       </div>
     )
   })()
@@ -10252,7 +10288,7 @@ export default function DevMailPage() {
           role="separator"
           aria-orientation="vertical"
           aria-label="Resize the message list"
-          title="Drag to resize"
+          title="Drag to resize · double-click to reset"
           onPointerDown={startListResize}
           onDoubleClick={() => {
             try {
@@ -10886,12 +10922,16 @@ export default function DevMailPage() {
           <div
             className={`${styles.composeDock} ${composeOpen && composeExpanded && !composeMinimised ? styles.composeDockBeside : ''} ${composeOpen && !composeExpanded && !composeMinimised ? styles.composeDockDocked : ''} ${composeOpen && composeMinimised ? styles.composeDockMin : ''}`}
             data-compose-keep
+            onWheel={event => {
+              if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) event.currentTarget.scrollLeft += event.deltaY
+            }}
           >
             {shown.map(({ entry, open }) => {
               const title = entry.data.subject.trim() || composeTitle(entry.data)
+              const restore = (event: React.MouseEvent) => restoreParkedCompose(entry.key, event.currentTarget)
               return (
                 <div key={entry.key} className={`${styles.parkedCompose} ${open ? styles.parkedComposeOpen : ''}`}>
-                  <div className={styles.composeHead} onClick={() => restoreParkedCompose(entry.key)}>
+                  <div className={styles.composeHead} onClick={restore}>
                     <span className={styles.parkedTitle}>{title}</span>
                     <div className={styles.composeHeadActions} onClick={event => event.stopPropagation()}>
                       <button
@@ -10899,9 +10939,9 @@ export default function DevMailPage() {
                         className={styles.composeIconBtn}
                         aria-label={open ? 'Minimise' : 'Open'}
                         title={open ? 'Minimise' : 'Open'}
-                        onClick={() => {
+                        onClick={event => {
                           if (open) setParkedComposes(current => current.map(parked => (parked.key === entry.key ? { ...parked, minimised: true } : parked)))
-                          else restoreParkedCompose(entry.key)
+                          else restore(event)
                         }}
                       >
                         {open ? ICONS.minimise : ICONS.expand}
@@ -10917,15 +10957,16 @@ export default function DevMailPage() {
                       </button>
                     </div>
                   </div>
-                  {open && (
-                    <button type="button" className={styles.parkedBody} onClick={() => restoreParkedCompose(entry.key)}>
-                      <span className={styles.parkedLine}><strong>To</strong> {entry.data.to.map(parseAddress).join(', ') || '—'}</span>
-                      <span className={styles.parkedText}>{htmlToPlainText(entry.data.bodyHtml) || entry.data.markdown || ' '}</span>
-                      {entry.attachments.length > 0 && (
-                        <span className={styles.parkedLine}>{ICONS.attach} {entry.attachments.length === 1 ? '1 file' : `${entry.attachments.length} files`}</span>
-                      )}
-                    </button>
-                  )}
+                  <button type="button" className={styles.parkedBody} onClick={restore} aria-label={`Continue writing ${title}`}>
+                    <span className={styles.parkedLine}><strong>To</strong> {entry.data.to.map(parseAddress).join(', ') || '—'}</span>
+                    {entry.data.subject.trim() && (
+                      <span className={styles.parkedLine}><strong>Subject</strong> {entry.data.subject.trim()}</span>
+                    )}
+                    <span className={styles.parkedText}>{htmlToPlainText(entry.data.bodyHtml) || entry.data.markdown || ' '}</span>
+                    {entry.attachments.length > 0 && (
+                      <span className={styles.parkedLine}>{ICONS.attach} {entry.attachments.length === 1 ? '1 file' : `${entry.attachments.length} files`}</span>
+                    )}
+                  </button>
                 </div>
               )
             })}
@@ -10944,9 +10985,9 @@ export default function DevMailPage() {
           >
             {!composeMinimised && !composeExpanded && !composeFull && (
               <>
-                <div className={`${styles.composeGrip} ${styles.composeGripLeft}`} aria-hidden onPointerDown={event => startComposeResize(event, { left: true, top: false })} onDoubleClick={resetComposeSize} />
-                <div className={`${styles.composeGrip} ${styles.composeGripTop}`} aria-hidden onPointerDown={event => startComposeResize(event, { left: false, top: true })} onDoubleClick={resetComposeSize} />
-                <div className={`${styles.composeGrip} ${styles.composeGripCorner}`} aria-hidden onPointerDown={event => startComposeResize(event, { left: true, top: true })} onDoubleClick={resetComposeSize} />
+                <div className={`${styles.composeGrip} ${styles.composeGripLeft}`} aria-hidden title="Drag to resize · double-click to reset" onPointerDown={event => startComposeResize(event, { left: true, top: false })} onDoubleClick={resetComposeSize} />
+                <div className={`${styles.composeGrip} ${styles.composeGripTop}`} aria-hidden title="Drag to resize · double-click to reset" onPointerDown={event => startComposeResize(event, { left: false, top: true })} onDoubleClick={resetComposeSize} />
+                <div className={`${styles.composeGrip} ${styles.composeGripCorner}`} aria-hidden title="Drag to resize · double-click to reset" onPointerDown={event => startComposeResize(event, { left: true, top: true })} onDoubleClick={resetComposeSize} />
               </>
             )}
             <div
@@ -10989,6 +11030,15 @@ export default function DevMailPage() {
                 </button>
               </div>
             </div>
+            {composeMinimised && (
+              <button type="button" className={`${styles.parkedBody} ${styles.composeMinPreview}`} onClick={() => setComposeMinimised(false)} aria-label="Continue writing">
+                <span className={styles.parkedLine}><strong>To</strong> {compose.to.map(parseAddress).join(', ') || '—'}</span>
+                {compose.subject.trim() && (
+                  <span className={styles.parkedLine}><strong>Subject</strong> {compose.subject.trim()}</span>
+                )}
+                <span className={styles.parkedText}>{htmlToPlainText(compose.bodyHtml) || compose.markdown || ' '}</span>
+              </button>
+            )}
             <div
               className={`${styles.composeBody} ${dragState !== 'idle' ? styles.composeBodyArmed : ''} ${dragState === 'over' ? styles.composeBodyOver : ''}`}
               onDragEnter={event => {
