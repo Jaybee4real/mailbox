@@ -442,6 +442,7 @@ export function ensureMailSchema(): Promise<void> {
       await sqlRaw('ALTER TABLE mail_sent_flags ADD COLUMN unread INTEGER NOT NULL DEFAULT 0').catch(() => {})
       await sqlRaw('ALTER TABLE mail_sent_flags ADD COLUMN labels TEXT').catch(() => {})
       await sqlRaw('ALTER TABLE mail_sent_flags ADD COLUMN snoozed_until TEXT').catch(() => {})
+      await sqlRaw('ALTER TABLE mail_pixels ADD COLUMN last_opened_at TEXT').catch(() => {})
       // What the scanners and the sender's own domain said about this message.
       await sqlRaw("ALTER TABLE mail_inbox ADD COLUMN risk TEXT").catch(() => {})
       // High-confidence spam is held out of the inbox rather than merely labelled.
@@ -2036,7 +2037,7 @@ export async function setSentFlags(id: string, flags: SentFlags): Promise<void> 
 }
 
 // ── Open-tracking pixels ───────────────────────────────────────
-export type PixelOpen = { opened: boolean; openCount: number; openedAt: string | null }
+export type PixelOpen = { opened: boolean; openCount: number; openedAt: string | null; lastOpenedAt: string | null; tracked: boolean }
 
 export async function recordPixel(pixelId: string, emailId: string, recipient: string, subject: string): Promise<void> {
   await ensureMailSchema()
@@ -2056,10 +2057,12 @@ export async function prunePixels(days = PIXEL_RETENTION_DAYS): Promise<void> {
 }
 
 export async function markPixelOpened(pixelId: string): Promise<void> {
+  await ensureMailSchema()
   const sql = db()
+  const now = nowIso()
   await sql`
     UPDATE mail_pixels
-    SET open_count = open_count + 1, opened_at = COALESCE(opened_at, ${nowIso()})
+    SET open_count = open_count + 1, opened_at = COALESCE(opened_at, ${now}), last_opened_at = ${now}
     WHERE pixel_id = ${pixelId}`
 }
 
@@ -2067,7 +2070,7 @@ export async function readPixelOpens(): Promise<Record<string, PixelOpen>> {
   await ensureMailSchema()
   const sql = db()
   const rows = await sql`
-    SELECT email_id, SUM(open_count) AS opens, MIN(opened_at) AS first_open
+    SELECT email_id, SUM(open_count) AS opens, MIN(opened_at) AS first_open, MAX(COALESCE(last_opened_at, opened_at)) AS last_open
     FROM mail_pixels WHERE email_id IS NOT NULL GROUP BY email_id`
   const out: Record<string, PixelOpen> = {}
   for (const row of rows) {
@@ -2076,6 +2079,8 @@ export async function readPixelOpens(): Promise<Record<string, PixelOpen>> {
       opened: opens > 0,
       openCount: opens,
       openedAt: isoOrNull(row.first_open),
+      lastOpenedAt: isoOrNull(row.last_open),
+      tracked: true,
     }
   }
   return out

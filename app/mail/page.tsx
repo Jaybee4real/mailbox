@@ -77,7 +77,8 @@ import { formatWait, readPause, readThrottle } from './pause'
 import { readDeepLink, spacedCode, type DeepLink } from '@/lib/deep-links'
 import { startProductAnalytics } from '@/lib/monitoring.client'
 import { parseAddress, replyAllFor, replyFor } from './recipients'
-import { quoteDate, quoteSender, readerDate, senderLabel } from './mail-format'
+import { quoteDate, quoteSender, readerDate, senderLabel, senderName } from './mail-format'
+import { openSummary, personLabel } from './open-tracking'
 import TipCarousel, { type Tip } from './TipCarousel'
 import EmptyState from './EmptyState'
 import { SHORTCUT_SHEET, resolveShortcut, type Chord, type ShortcutAction } from './shortcuts'
@@ -263,6 +264,8 @@ type SentEmail = {
   opened: boolean
   openCount: number
   openedAt: string | null
+  lastOpenedAt?: string | null
+  tracked?: boolean
   owner?: string
   inReplyTo?: string | null
   /** Sent by the app itself — an invite, a reset, an auto-reply. */
@@ -549,6 +552,7 @@ type MailSettings = {
   replyAllDefault: boolean
   subjectPrefixes?: boolean
   keyboardShortcuts?: boolean
+  activityNames?: boolean
   /** Whether a message in a conversation folds away, or stays open so the thread reads straight through. */
   threadMessages?: 'collapsible' | 'open'
   ticker?: TickerSettings
@@ -2734,7 +2738,7 @@ export default function DevMailPage() {
   const decorateSent = (data: {
     emails: Array<Omit<SentEmail, 'starred' | 'archived' | 'trashed' | 'opened' | 'openCount' | 'openedAt'>>
     flags?: Record<string, { starred: boolean; archived: boolean; trashed: boolean; unread?: boolean; labels?: string[]; snoozedUntil?: string | null }>
-    opens?: Record<string, { opened: boolean; openCount: number; openedAt: string | null }>
+    opens?: Record<string, { opened: boolean; openCount: number; openedAt: string | null; lastOpenedAt?: string | null; tracked?: boolean }>
     origins?: Record<string, { device: string | null; location: string | null; ip: string | null }>
   }): SentEmail[] => {
     const flags = data.flags ?? {}
@@ -2751,6 +2755,8 @@ export default function DevMailPage() {
       opened: opens[entry.id]?.opened ?? false,
       openCount: opens[entry.id]?.openCount ?? 0,
       openedAt: opens[entry.id]?.openedAt ?? null,
+      lastOpenedAt: opens[entry.id]?.lastOpenedAt ?? null,
+      tracked: Boolean(opens[entry.id]?.tracked),
       origin: origins[entry.id] ?? null,
     }))
   }
@@ -4235,6 +4241,7 @@ export default function DevMailPage() {
       unread: Boolean(entry.unread),
       starred: entry.starred,
       hasAttachment: (entry.attachmentCount ?? 0) > 0,
+      opened: entry.opened,
       chip: (folder === 'scheduled' ? 'scheduled' : entry.delayed ? 'sending' : entry.isAuto ? 'automated' : null) as string | null,
       sendsAt: entry.delayed && entry.scheduledAt ? Date.parse(entry.scheduledAt) : null,
       threadCount: 1,
@@ -4394,6 +4401,7 @@ export default function DevMailPage() {
         unread: members.some(entry => entry.unread),
         starred: members.some(entry => entry.starred),
         hasAttachment: members.some(entry => (entry.attachmentCount ?? 0) > 0),
+        opened: members.some(entry => entry.opened),
         threadCount: Math.max(members.length, ...members.map(entry => entry.conversationCount ?? 1)) + (members.some(entry => entry.conversation) ? members.filter(entry => !entry.conversation).length : 0),
         labels: [...new Set(members.flatMap(entry => entry.labels ?? []))],
       }
@@ -5079,11 +5087,15 @@ export default function DevMailPage() {
 
   const contactBook = useRef<{ contacts: BookContact[]; complete: boolean; loadedAt: number } | null>(null)
   const contactBookLoad = useRef<Promise<void> | null>(null)
+  const [contactNames, setContactNames] = useState<ReadonlyMap<string, string>>(() => new Map())
   const loadContactBook = useCallback(() => {
     contactBookLoad.current ??= fetch('/api/mail/contacts?all=1', { headers: apiHeaders() })
       .then(response => response.json())
       .then(data => {
-        if (data.ok) contactBook.current = { contacts: data.contacts, complete: Boolean(data.complete), loadedAt: Date.now() }
+        if (!data.ok) return
+        contactBook.current = { contacts: data.contacts, complete: Boolean(data.complete), loadedAt: Date.now() }
+        const named = (data.contacts as BookContact[]).filter(contact => contact.name)
+        setContactNames(new Map(named.map(contact => [contact.email.toLowerCase(), contact.name as string])))
       })
       .catch(() => {})
       .finally(() => {
@@ -5119,6 +5131,23 @@ export default function DevMailPage() {
   useEffect(() => {
     if (isLoggedIn && (composeOpen || replyBar)) void loadContactBook()
   }, [isLoggedIn, composeOpen, replyBar, loadContactBook])
+
+  const activityNames = settings.activityNames !== false
+  const sentReaderOpen = Boolean(selectedSent)
+  useEffect(() => {
+    const fresh = contactBook.current && Date.now() - contactBook.current.loadedAt < CONTACT_BOOK_STALE_MS
+    if (isLoggedIn && sentReaderOpen && activityNames && !fresh) void loadContactBook()
+  }, [isLoggedIn, sentReaderOpen, activityNames, loadContactBook])
+  const knownNames = useMemo(() => {
+    if (!sentReaderOpen || !activityNames) return contactNames
+    const names = new Map(contactNames)
+    for (const mail of inboxEmails) {
+      const name = senderName(mail.from)
+      const address = parseAddress(mail.from).toLowerCase()
+      if (name && !names.has(address)) names.set(address, name)
+    }
+    return names
+  }, [sentReaderOpen, activityNames, contactNames, inboxEmails])
 
   const saveSettings = useCallback(
     (next: MailSettings) => {
@@ -9581,9 +9610,11 @@ export default function DevMailPage() {
             </div>
           )}
           {(() => {
-            const opened: MailEvent[] = selectedSent.openedAt
-              ? [{ emailId: selectedSent.id, type: 'email.opened', at: selectedSent.openedAt, meta: selectedSent.openCount > 1 ? { count: String(selectedSent.openCount) } : undefined }]
-              : []
+            const everyoneSent = [...(selectedDetail?.to ?? selectedSent.to), ...(selectedDetail?.cc ?? selectedSent.cc ?? []), ...(selectedDetail?.bcc ?? selectedSent.bcc ?? [])]
+            const recipientsOf = [...new Map(everyoneSent.map(raw => [parseAddress(raw).toLowerCase(), raw])).values()]
+            const nameOf = (raw: string) => personLabel(raw, knownNames, activityNames)
+            const openRow = openSummary(selectedSent, recipientsOf, nameOf, iso => new Date(iso).toLocaleString())
+            const opened: MailEvent[] = openRow?.firstAt ? [{ emailId: selectedSent.id, type: 'email.opened', at: openRow.firstAt }] : []
             const recent = eventsByEmail[selectedSent.id] ?? []
             const history = sentHistory[selectedSent.id] ?? []
             const seen = new Set(history.map(event => `${event.type}|${event.at}|${event.meta?.to ?? ''}`))
@@ -9612,7 +9643,29 @@ export default function DevMailPage() {
               // lifecycle rather than time, which can flip them.
               .sort((a, b) => statusRank(a.type) - statusRank(b.type))
             const audience = groups.get('email.sent')?.who.length ?? 0
-            if (!timeline.length) return null
+            if (!timeline.length && !openRow) return null
+            const renderOpenRow = () =>
+              openRow && (
+                <div className={styles.eventRow}>
+                  <div className={styles.eventHead}>
+                    <span className={`${styles.eventOpenIcon} ${openRow.opened ? styles.eventOpenIconOn : ''}`} aria-hidden>
+                      {ICONS.eye}
+                    </span>
+                    <span
+                      className={`${styles.eventOpenTitle} ${openRow.opened ? '' : styles.eventOpenWaiting}`}
+                      title={recipientsOf.length === 1 && activityNames ? parseAddress(recipientsOf[0]) : undefined}
+                    >
+                      {openRow.title}
+                    </span>
+                    {openRow.firstAt && <span className={styles.eventTime}>{new Date(openRow.firstAt).toLocaleString()}</span>}
+                  </div>
+                  {openRow.detail && (
+                    <span className={styles.eventMeta} title={openRow.note ?? undefined}>
+                      {openRow.detail}
+                    </span>
+                  )}
+                </div>
+              )
             return (
               <div className={styles.activity}>
                 {timeline.map((event, index) => (
@@ -9622,6 +9675,7 @@ export default function DevMailPage() {
                         ↓
                       </span>
                     )}
+                    {event.type === 'email.opened' && openRow ? renderOpenRow() : (
                     <div className={styles.eventRow}>
                       <div className={styles.eventHead}>
                         <span
@@ -9644,7 +9698,9 @@ export default function DevMailPage() {
                       </div>
                       {/* Which addresses failed, not just that something did. */}
                       {/bounce|fail|complain/.test(event.type) && event.who.length > 0 && (
-                        <span className={styles.eventMeta}>{event.who.join(', ')}</span>
+                        <span className={styles.eventMeta} title={activityNames ? event.who.join(', ') : undefined}>
+                          {event.who.map(nameOf).join(', ')}
+                        </span>
                       )}
                       {event.meta?.link && (
                         <span className={styles.eventMeta} title={event.meta.link}>
@@ -9653,8 +9709,19 @@ export default function DevMailPage() {
                       )}
                       {event.meta?.bounceMessage && <span className={styles.eventMeta}>{event.meta.bounceMessage}</span>}
                     </div>
+                    )}
                   </Fragment>
                 ))}
+                {openRow && !openRow.opened && (
+                  <>
+                    {timeline.length > 0 && (
+                      <span className={styles.eventArrow} aria-hidden>
+                        ↓
+                      </span>
+                    )}
+                    {renderOpenRow()}
+                  </>
+                )}
               </div>
             )
           })()}
@@ -11025,6 +11092,11 @@ export default function DevMailPage() {
                   <span className={styles.itemTop}>
                     <Ticker className={styles.itemFrom} enabled={tickerOn('listFrom')}>{item.primary}</Ticker>
                     {item.threadCount > 1 && <span className={styles.threadBadge}>{item.threadCount}</span>}
+                    {'opened' in item && item.opened && (
+                      <span className={styles.itemOpened} title="Opened" aria-label="Opened">
+                        {ICONS.eye}
+                      </span>
+                    )}
                     <span className={styles.itemTime}>{item.time}</span>
                   </span>
                   <p className={styles.itemSubject}>
@@ -12213,6 +12285,17 @@ export default function DevMailPage() {
               <span>
                 Keyboard shortcuts, as in Gmail: c to compose, e to archive, g then i for the Inbox, and more. Press ? to see them
                 all. Esc, the arrow keys, ⌘ Enter, ⌘ Z and ⌘ A work either way.
+              </span>
+            </label>
+            <label className={styles.settingsToggle}>
+              <input
+                type="checkbox"
+                checked={settings.activityNames !== false}
+                onChange={event => setMailSettings(current => ({ ...current, activityNames: event.target.checked }))}
+              />
+              <span>
+                Show people&rsquo;s names instead of their addresses in a sent message&rsquo;s activity, such as who opened it. Pointing at a
+                name shows the address.
               </span>
             </label>
             <label className={styles.settingsToggle}>

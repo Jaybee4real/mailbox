@@ -1316,6 +1316,19 @@
   color: var(--nc-fg-3);
   flex-shrink: 0;
 }
+.itemOpened {
+  margin-left: auto;
+  display: inline-flex;
+  width: 13px;
+  height: 13px;
+  color: var(--nc-success);
+  flex-shrink: 0;
+}
+.itemOpened svg {
+  width: 100%;
+  height: 100%;
+}
+.itemOpened + .itemTime { margin-left: 6px; }
 .itemSubject {
   font: 400 var(--row-subject)/var(--row-lead) var(--nc-font-sans);
   color: var(--nc-fg-3);
@@ -1903,6 +1916,31 @@
   overflow: hidden;
   overflow-wrap: anywhere;
   word-break: break-word;
+}
+.eventOpenIcon {
+  display: inline-flex;
+  width: 13px;
+  height: 13px;
+  margin: 0 -3px;
+  color: var(--nc-fg-4);
+  flex-shrink: 0;
+}
+.eventOpenIcon svg {
+  width: 100%;
+  height: 100%;
+}
+.eventOpenIconOn { color: var(--nc-success); }
+.eventOpenTitle {
+  font: 600 12px/1.2 var(--nc-font-sans);
+  color: var(--nc-fg-1);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.eventOpenWaiting {
+  font-weight: 500;
+  color: var(--nc-fg-3);
 }
 .eventTime {
   margin-left: auto;
