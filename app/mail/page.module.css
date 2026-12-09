@@ -45,6 +45,7 @@
   --nc-warn: #8A5300;
   --nc-danger: #C0261F;
   --nc-danger-soft: #A81C16;
+  --nc-success: #1F7A3A;
   color-scheme: light;
 }
 
@@ -77,6 +78,7 @@
   --nc-warn: #FBBF24;
   --nc-danger: #F87171;
   --nc-danger-soft: #FCA5A5;
+  --nc-success: #4ADE80;
   /* The dim and light themes declare theirs; without this the dark default inherited
      light from :root and every native control — selects, checkboxes, scrollbars — drew
      itself for a white page. */
@@ -6016,6 +6018,7 @@ button.threadPendingChip {
   --nc-warn: #F0B429;
   --nc-danger: #F1707B;
   --nc-danger-soft: #F79AA2;
+  --nc-success: #5FD38D;
   color-scheme: dark;
 }
 .app[data-mail-theme='dim'] { background: var(--nc-ink-1); }
@@ -6048,6 +6051,7 @@ button.threadPendingChip {
   --nc-warn: #8A5300;
   --nc-danger: #C0261F;
   --nc-danger-soft: #A81C16;
+  --nc-success: #1F7A3A;
   color-scheme: light;
 }
 .app[data-mail-theme='light'] { background: var(--nc-ink-1); }
