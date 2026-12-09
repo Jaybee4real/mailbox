@@ -3965,6 +3965,7 @@
   line-height: var(--row-lead);
   overflow: hidden;
 }
+.threadMsgBody:has(iframe[data-quote-folded]) { margin-bottom: -2px; }
 .threadFrame {
   width: 100%;
   min-height: 120px;

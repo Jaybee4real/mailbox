@@ -1073,8 +1073,8 @@ const readerTheme = (spacing: number, dark: boolean, ownDark: boolean) => `<styl
   /* A glimpse of what is folded, fading out under the line; clicking it opens the rest. */
   .nc-quote-peek {
     max-height: 20px; overflow: hidden; margin-top: 4px; pointer-events: none; opacity: .75;
-    -webkit-mask-image: linear-gradient(to bottom, #000 30%, transparent 100%);
-    mask-image: linear-gradient(to bottom, #000 30%, transparent 100%);
+    -webkit-mask-image: linear-gradient(to bottom, #000 50%, rgba(0, 0, 0, .45) 100%);
+    mask-image: linear-gradient(to bottom, #000 50%, rgba(0, 0, 0, .45) 100%);
   }
   details.nc-quote[open] .nc-quote-peek { display: none; }
 </style>`
@@ -1095,7 +1095,9 @@ const fitFrame = (frame: HTMLIFrameElement) => {
     // The body, not the root: the root is at least as tall as the frame, so it never
     // reports the frame shrinking back when a quote is folded away again.
     const fit = () => {
-      const slack = doc.querySelector('details.nc-quote:not([open])') ? 0 : 8
+      const folded = Boolean(doc.querySelector('details.nc-quote:not([open])'))
+      const slack = folded ? 0 : 8
+      frame.toggleAttribute('data-quote-folded', folded)
       frame.style.height = `${Math.min(1600, (doc.body?.scrollHeight ?? doc.documentElement.scrollHeight) + slack)}px`
     }
     const refit = () => requestAnimationFrame(fit)
