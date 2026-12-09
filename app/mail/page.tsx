@@ -400,12 +400,11 @@ const composeTitle = (data: ComposeData): string => {
   return 'New message'
 }
 
-type ParkedCompose = { key: string; data: ComposeData; attachments: Attachment[]; mailbox?: string; minimised: boolean }
+type ParkedCompose = { key: string; data: ComposeData; attachments: Attachment[]; mailbox?: string }
 
 const DOCKED_COMPOSE_W = 700
 const CONTACT_BOOK_STALE_MS = 10 * 60_000
 const CONTACT_SUGGESTION_COUNT = 8
-const MAX_OPEN_COMPOSE = 2
 
 const replySubject = (subject: string, prefix?: boolean) => (!prefix || /^\s*re:/i.test(subject) ? subject : `Re: ${subject}`)
 const forwardSubject = (subject: string, prefix?: boolean) => (!prefix || /^\s*fwd?:/i.test(subject) ? subject : `Fwd: ${subject}`)
@@ -1785,6 +1784,7 @@ export default function DevMailPage() {
   const [composeFull, setComposeFull] = useState(false)
   const [composeMinimised, setComposeMinimised] = useState(false)
   const [parkedComposes, setParkedComposes] = useState<ParkedCompose[]>([])
+  const [activeSlot, setActiveSlot] = useState<number | null>(null)
   const composeRef = useRef<HTMLDivElement>(null)
   const pwSectionRef = useRef<HTMLDivElement | null>(null)
   const [pwHighlight, setPwHighlight] = useState(false)
@@ -5379,18 +5379,49 @@ export default function DevMailPage() {
 
   const composeHasWork = () => Boolean(compose.bodyHtml.trim() || compose.subject.trim() || compose.to.length || attachments.length)
 
-  const parkActiveCompose = (): boolean => {
-    if (!composeOpen) return true
+  const parkedFrom = useRef<{ key: string; rect: DOMRect } | null>(null)
+  const parkActiveCompose = (): false | 'parked' | 'empty' => {
+    if (!composeOpen) return 'empty'
     if (attachments.some(entry => entry.uploading)) {
       setComposeError('Wait for the files to finish uploading')
       setComposeMinimised(false)
       return false
     }
-    if (!composeHasWork()) return true
+    setActiveSlot(null)
+    if (!composeHasWork()) return 'empty'
     const key = saveDraftNow(compose, draftId, attachments, draftMailbox)
-    const entry: ParkedCompose = { key, data: compose, attachments, mailbox: draftMailbox, minimised: composeMinimised }
-    setParkedComposes(current => [...current.filter(parked => parked.key !== key), entry])
-    return true
+    const entry: ParkedCompose = { key, data: compose, attachments, mailbox: draftMailbox }
+    const rect = composeRef.current?.getBoundingClientRect()
+    parkedFrom.current = rect ? { key, rect } : null
+    setParkedComposes(current => {
+      const rest = current.filter(parked => parked.key !== key)
+      rest.splice(activeSlot === null ? rest.length : Math.min(activeSlot, rest.length), 0, entry)
+      return rest
+    })
+    return 'parked'
+  }
+
+  useLayoutEffect(() => {
+    const from = parkedFrom.current
+    parkedFrom.current = null
+    if (!from || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    const card = document.querySelector<HTMLElement>(`[data-parked-key="${CSS.escape(from.key)}"]`)
+    const to = card?.getBoundingClientRect()
+    if (!card || !to?.width || !to.height) return
+    for (const running of card.getAnimations()) if (running instanceof CSSAnimation) running.cancel()
+    card.animate(
+      [
+        { transformOrigin: 'top left', transform: `translate(${from.rect.left - to.left}px, ${from.rect.top - to.top}px) scale(${from.rect.width / to.width}, ${from.rect.height / to.height})` },
+        { transformOrigin: 'top left', transform: 'none' },
+      ],
+      { duration: 320, easing: 'cubic-bezier(.22, 1, .36, 1)' },
+    )
+  }, [parkedComposes])
+
+  const closeParkedCompose = (key: string) => {
+    const index = parkedComposes.findIndex(parked => parked.key === key)
+    setParkedComposes(current => current.filter(parked => parked.key !== key))
+    if (activeSlot !== null && index >= 0 && index < activeSlot) setActiveSlot(activeSlot - 1)
   }
 
   const showCompose = (expanded: boolean) => {
@@ -5404,11 +5435,16 @@ export default function DevMailPage() {
   const composeFromRect = useRef<DOMRect | null>(null)
   const [composeRestoreSeq, setComposeRestoreSeq] = useState(0)
   const restoreParkedCompose = (key: string, from?: Element | null) => {
-    const entry = parkedComposes.find(parked => parked.key === key)
-    if (!entry || !parkActiveCompose()) return
+    const index = parkedComposes.findIndex(parked => parked.key === key)
+    const entry = parkedComposes[index]
+    if (!entry) return
+    const slot = activeSlot === null ? parkedComposes.length : Math.min(activeSlot, parkedComposes.length)
+    const parked = parkActiveCompose()
+    if (!parked) return
     composeFromRect.current = from?.closest(`.${styles.parkedCompose}`)?.getBoundingClientRect() ?? null
     setComposeRestoreSeq(seq => seq + 1)
-    setParkedComposes(current => current.filter(parked => parked.key !== key))
+    setParkedComposes(current => current.filter(card => card.key !== key))
+    setActiveSlot(parked === 'parked' && index >= slot ? index + 1 : index)
     setCompose(entry.data)
     setAttachments(entry.attachments)
     setDraftId(entry.key)
@@ -5486,6 +5522,7 @@ export default function DevMailPage() {
     }
     const before = composeFromRect.current ?? composeRect.current
     composeFromRect.current = null
+    if (panel.classList.contains(styles.composeInRow)) panel.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     const after = panel.getBoundingClientRect()
     composeRect.current = after
     if (!before || !after.width || !after.height || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
@@ -9929,6 +9966,477 @@ export default function DevMailPage() {
     )
   })()
 
+  const composeInRow = !isPhone && (composeMinimised || (!composeExpanded && !composeFull))
+  const composePanel = composeOpen ? (
+    <div
+      key="active-compose"
+      ref={composeRef}
+      className={`${styles.compose} ${composeInRow ? styles.composeInRow : ''} ${composeExpanded && !composeMinimised ? styles.composeExpanded : ''} ${composeFull && !composeMinimised ? styles.composeFull : ''} ${composeMinimised ? styles.composeMin : ''}`}
+      role="region"
+      aria-label="Compose email"
+      data-composing
+    >
+      {!composeMinimised && !composeExpanded && !composeFull && (
+        <>
+          <div className={`${styles.composeGrip} ${styles.composeGripLeft}`} aria-hidden title="Drag to resize · double-click to reset" onPointerDown={event => startComposeResize(event, { left: true, top: false })} onDoubleClick={resetComposeSize} />
+          <div className={`${styles.composeGrip} ${styles.composeGripTop}`} aria-hidden title="Drag to resize · double-click to reset" onPointerDown={event => startComposeResize(event, { left: false, top: true })} onDoubleClick={resetComposeSize} />
+          <div className={`${styles.composeGrip} ${styles.composeGripCorner}`} aria-hidden title="Drag to resize · double-click to reset" onPointerDown={event => startComposeResize(event, { left: true, top: true })} onDoubleClick={resetComposeSize} />
+        </>
+      )}
+      <div
+        className={styles.composeHead}
+        onClick={composeMinimised ? () => setComposeMinimised(false) : undefined}
+      >
+        <h2 className={styles.composeTitle}>{composeMinimised ? compose.subject.trim() || composeTitle(compose) : composeTitle(compose)}</h2>
+        {!composeMinimised && (
+          <span className={styles.composeHint}>
+            drafts autosave<span className={styles.composeHintKeys}> · Esc to close</span>
+          </span>
+        )}
+        <div className={styles.composeHeadActions} onClick={event => event.stopPropagation()}>
+          <button
+            className={styles.composeIconBtn}
+            onClick={() => setComposeMinimised(minimised => !minimised)}
+            type="button"
+            aria-label={composeMinimised ? 'Open' : 'Minimise'}
+            title={composeMinimised ? 'Open' : 'Minimise'}
+          >
+            {composeMinimised ? ICONS.expand : ICONS.minimise}
+          </button>
+          {!composeMinimised && (
+            <button
+              className={`${styles.composeIconBtn} ${styles.composeExpandBtn}`}
+              onClick={() => setComposeExpanded(open => !open)}
+              type="button"
+              aria-pressed={composeExpanded}
+              aria-label={composeExpanded ? 'Shrink back to a panel' : 'Open full width'}
+              title={composeExpanded ? 'Shrink back to a panel' : 'Open full width'}
+            >
+              {composeExpanded ? ICONS.shrink : ICONS.expand}
+            </button>
+          )}
+          <button className={`${styles.composeIconBtn} ${styles.composeIconDanger}`} onClick={discardCompose} type="button" aria-label="Discard" title="Discard">
+            {ICONS.trash}
+          </button>
+          <button className={styles.composeIconBtn} onClick={closeCompose} type="button" aria-label="Close" title="Close (kept in Drafts)">
+            {ICONS.close}
+          </button>
+        </div>
+      </div>
+      {composeMinimised && (
+        <button type="button" className={`${styles.parkedBody} ${styles.composeMinPreview}`} onClick={() => setComposeMinimised(false)} aria-label="Continue writing">
+          <span className={styles.parkedLine}><strong>To</strong> {compose.to.map(parseAddress).join(', ') || '—'}</span>
+          {compose.subject.trim() && (
+            <span className={styles.parkedLine}><strong>Subject</strong> {compose.subject.trim()}</span>
+          )}
+          <span className={styles.parkedText}>{htmlToPlainText(compose.bodyHtml) || compose.markdown || ' '}</span>
+        </button>
+      )}
+      <div
+        className={`${styles.composeBody} ${dragState !== 'idle' ? styles.composeBodyArmed : ''} ${dragState === 'over' ? styles.composeBodyOver : ''}`}
+        onDragEnter={event => {
+          if (Array.from(event.dataTransfer.types).includes('Files')) setDragState('over')
+        }}
+        onDragOver={event => {
+          if (!Array.from(event.dataTransfer.types).includes('Files')) return
+          event.preventDefault()
+          event.dataTransfer.dropEffect = 'copy'
+          setDragState('over')
+        }}
+        onDragLeave={event => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+            setDragState(dragDepth.current > 0 ? 'armed' : 'idle')
+          }
+        }}
+        onDrop={event => {
+          if (!Array.from(event.dataTransfer.types).includes('Files')) return
+          event.preventDefault()
+          event.stopPropagation()
+          dragDepth.current = 0
+          setDragState('idle')
+          onPickFiles(event.dataTransfer.files)
+        }}
+      >
+        {dragState !== 'idle' && (
+          <div className={`${styles.dropVeil} ${dragState === 'over' ? styles.dropVeilOver : ''}`}>
+            <div className={styles.dropVeilInner}>
+              {ICONS.attach}
+              <strong>{dragState === 'over' ? 'Release to attach' : 'Drop files to attach'}</strong>
+              <span>Up to 100MB each</span>
+            </div>
+          </div>
+        )}
+        <div className={styles.fieldRow}>
+          <span className={styles.fieldLabel}>From</span>
+          <input
+            value={compose.fromName}
+            onChange={event => setCompose(data => ({ ...data, fromName: event.target.value }))}
+            placeholder="Sender name"
+          />
+          {choosesSender ? (
+            <MailSelect
+              value={senderFor(draftMailbox)}
+              options={sendFromOptions}
+              ariaLabel="Send from mailbox"
+              buttonClassName={styles.sendFromBtn}
+              onChange={value => setDraftMailbox(value)}
+            />
+          ) : (
+            <span className={styles.composeHint}>via {sendingAddress}</span>
+          )}
+        </div>
+        <div className={styles.fieldRow}>
+          <span className={styles.fieldLabel}>To</span>
+          <ChipField chips={compose.to} onChange={next => setCompose(data => ({ ...data, to: next }))} placeholder="someone@example.com" suggest={suggestContacts} blocked={blockedMap} />
+          <button
+            className={`${styles.ccToggle} ${showCcBcc ? styles.ccToggleOn : ''}`}
+            onClick={() => {
+              setCcAuto(false)
+              setShowCcBcc(open => !open)
+            }}
+            aria-expanded={showCcBcc}
+            type="button"
+          >
+            Cc/Bcc
+            {!showCcBcc && compose.cc.length + compose.bcc.length > 0 && (
+              <span className={styles.ccToggleCount}>{compose.cc.length + compose.bcc.length}</span>
+            )}
+          </button>
+        </div>
+        <div ref={ccRowsRef} className={`${styles.ccRows} ${showCcBcc ? styles.ccRowsOpen : ''}`} inert={!showCcBcc}>
+          <div className={styles.ccRowsInner}>
+            <div className={styles.fieldRow}>
+              <span className={styles.fieldLabel}>Cc</span>
+              <ChipField chips={compose.cc} onChange={next => setCompose(data => ({ ...data, cc: next }))} placeholder="cc@example.com" suggest={suggestContacts} blocked={blockedMap} />
+            </div>
+            <div className={styles.fieldRow}>
+              <span className={styles.fieldLabel}>Bcc</span>
+              <ChipField chips={compose.bcc} onChange={next => setCompose(data => ({ ...data, bcc: next }))} placeholder="bcc@example.com" suggest={suggestContacts} blocked={blockedMap} />
+            </div>
+            <div className={styles.fieldRow}>
+              <span className={styles.fieldLabel}>Reply</span>
+              <input
+                value={compose.replyTo}
+                onChange={event => setCompose(data => ({ ...data, replyTo: event.target.value }))}
+                placeholder="reply-to@example.com (optional)"
+              />
+            </div>
+          </div>
+        </div>
+        <BlockedNote
+          recipients={[...compose.to, ...compose.cc, ...compose.bcc]}
+          blocked={blockedMap}
+          onRemove={address => {
+            const keep = (chip: string) => parseAddress(chip).toLowerCase() !== address
+            setCompose(data => ({ ...data, to: data.to.filter(keep), cc: data.cc.filter(keep), bcc: data.bcc.filter(keep) }))
+          }}
+        />
+        <div className={styles.fieldRow}>
+          <span className={styles.fieldLabel}>Subj</span>
+          <input
+            value={compose.subject}
+            onChange={event => setCompose(data => ({ ...data, subject: event.target.value }))}
+            placeholder="Subject"
+          />
+        </div>
+
+
+        {compose.campaign.kind && (
+          <div className={styles.campaign}>
+            <div className={styles.campaignHead}>
+              <span className={styles.campaignTag}>
+                {compose.campaign.kind === 'academy' ? 'Academy follow-up' : 'Contact follow-up'}
+              </span>
+              <button
+                type="button"
+                className={styles.campaignClear}
+                onClick={() => setCompose(data => ({ ...data, campaign: EMPTY_CAMPAIGN, htmlDirty: false, htmlSource: '' }))}
+              >
+                Clear template
+              </button>
+            </div>
+            <div className={styles.campaignGrid}>
+              <label className={styles.campaignField}>
+                <span>First name</span>
+                <input
+                  value={compose.campaign.firstName}
+                  placeholder="Recipient's first name"
+                  onChange={event =>
+                    setCompose(data => ({ ...data, campaign: { ...data.campaign, firstName: event.target.value } }))
+                  }
+                />
+              </label>
+              {compose.campaign.kind === 'academy' ? (
+                <>
+                  <label className={styles.campaignField}>
+                    <span>Cohort date</span>
+                    <input
+                      value={compose.campaign.cohortDate}
+                      placeholder="e.g. 1 June"
+                      onChange={event =>
+                        setCompose(data => ({ ...data, campaign: { ...data.campaign, cohortDate: event.target.value } }))
+                      }
+                    />
+                  </label>
+                  <div className={styles.campaignFieldWide}>
+                    <span className={styles.campaignLabel}>Courses (up to {MAX_COURSES})</span>
+                    <div className={styles.campaignChips}>
+                      {ACADEMY_COURSES.map(course => {
+                        const active = compose.campaign.courses.includes(course)
+                        return (
+                          <button
+                            key={course}
+                            type="button"
+                            className={`${styles.campaignChip} ${active ? styles.campaignChipOn : ''}`}
+                            onClick={() =>
+                              setCompose(data => {
+                                const has = data.campaign.courses.includes(course)
+                                let next = data.campaign.courses
+                                if (has) next = next.filter(entry => entry !== course)
+                                else if (next.length < MAX_COURSES) next = [...next, course]
+                                else return data
+                                return { ...data, campaign: { ...data.campaign, courses: next } }
+                              })
+                            }
+                          >
+                            {course}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className={styles.campaignField}>
+                    <span className={styles.campaignLabel}>Project type</span>
+                    <MailSelect
+                      value={compose.campaign.projectType}
+                      options={PROJECT_TYPES.map(type => ({ value: type, label: type }))}
+                      onChange={type =>
+                        setCompose(data => ({ ...data, campaign: { ...data.campaign, projectType: type } }))
+                      }
+                      ariaLabel="Project type"
+                      buttonClassName={styles.campaignSelectBtn}
+                    />
+                  </div>
+                  <label className={styles.campaignToggle}>
+                    <input
+                      type="checkbox"
+                      checked={compose.campaign.includeAcademy}
+                      onChange={event =>
+                        setCompose(data => ({ ...data, campaign: { ...data.campaign, includeAcademy: event.target.checked } }))
+                      }
+                    />
+                    <span>Include the Academy section</span>
+                  </label>
+                </>
+              )}
+            </div>
+            <button type="button" className={styles.campaignBuild} onClick={buildCampaign}>
+              Build email →
+            </button>
+          </div>
+        )}
+
+        {!compose.campaign.kind && (
+          <RichEditor
+            html={compose.bodyHtml}
+            onChange={html => {
+              setCompose(data => ({ ...data, bodyHtml: html, htmlDirty: false }))
+              if (showCcBcc) {
+                setCcAuto(false)
+                setShowCcBcc(false)
+              }
+            }}
+            placeholder="Write your message"
+            uploadImage={uploadInlineImage}
+            fonts={(settings.fonts ?? []).map(font => font.name)}
+            fontFaceCss={fontCss}
+            baseFont={defaultFont}
+            writing={writingSettings}
+            onWritingChange={saveWriting}
+            templates={templates}
+            onSaveTemplate={saveTemplate}
+            onDeleteTemplate={deleteTemplate}
+            templateContext={{
+              firstName: firstNameFromAddress(compose.to[0]),
+              email: compose.to[0],
+              senderName: compose.fromName || settings.senderName || account?.name || undefined,
+            }}
+            companyWords={companyWords}
+            onCompanyWords={isAdmin ? saveCompanyWords : undefined}
+            isAdmin={isAdmin}
+            onSubmit={() => void sendEmail()}
+            requestHeaders={apiHeaders}
+          />
+        )}
+        {compose.quoteHtml && !compose.campaign.kind && (
+          <details className={styles.composeQuote}>
+            <summary className={styles.composeQuoteLabel}>Quoted message</summary>
+            <iframe className={styles.composeQuoteFrame} sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" srcDoc={frameHtml(resolveInlineImages(compose.quoteHtml, compose.quoteImages, window.location.origin), true, readerSpacing, resolvedTheme)} title="Quoted message" />
+          </details>
+        )}
+        {/* The signature is appended on send, so show it here rather than leaving the
+            composer looking as though the message will go out without one. It reads
+            from the same value the send path uses, so a mailbox that has written
+            nothing still sees the house signature it will actually send. */}
+        {compose.useSignature && !compose.campaign.kind && signatureBody.trim() && (
+          <div className={`${styles.composeSignature} ${sigExpanded ? styles.composeSignatureOpen : ''}`}>
+            <div className={styles.composeSignatureBar}>
+              <button
+                type="button"
+                className={styles.composeSignatureLabel}
+                onClick={toggleSignature}
+                aria-expanded={sigExpanded}
+              >
+                {ownSignature ? 'Signature' : 'Signature · default'}
+                <span className={styles.composeSignatureChevron} aria-hidden>{sigExpanded ? '▾' : '▸'}</span>
+              </button>
+              <button
+                type="button"
+                className={styles.composeSignatureEdit}
+                onClick={() => { setSignatureTab(isAdmin && !ownSignature ? 'company' : 'personal'); setSettingsTab('signature'); setSettingsOpen(true) }}
+              >
+                Edit
+              </button>
+            </div>
+            {signatureMarkSrc && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img className={styles.composeSignatureLogo} src={signatureMarkSrc} alt="" />
+            )}
+            <div
+              className={styles.composeSignatureBody}
+              onClick={expandSignatureFromBody}
+              dangerouslySetInnerHTML={{ __html: asRichHtml(signatureBody) }}
+            />
+            <button
+              type="button"
+              className={styles.composeSignatureMore}
+              onClick={toggleSignature}
+              aria-expanded={sigExpanded}
+            >
+              {sigExpanded ? 'Show less' : 'Show full signature'}
+            </button>
+          </div>
+        )}
+        {compose.campaign.kind && !compose.htmlDirty && (
+          <div className={styles.campaignHint}>Fill the fields above, then Build email to preview and send.</div>
+        )}
+
+        {compose.htmlDirty && (
+          <div className={styles.attachRow}>
+            <button
+              type="button"
+              className={styles.toolBtn}
+              onClick={() => setCompose(data => ({ ...data, htmlDirty: false, htmlSource: '' }))}
+            >
+              ← back to editor content
+            </button>
+          </div>
+        )}
+
+        {(attachments.length > 0 || attachmentsLoading) && (
+          <div className={styles.attachTray}>
+            <div className={styles.attachTrayHead}>
+              {ICONS.attach}
+              <span className={styles.attachTrayCount}>
+                {attachmentsLoading && attachments.length === 0
+                  ? 'Fetching attachments…'
+                  : `${attachments.length} file${attachments.length > 1 ? 's' : ''} · ${formatBytes(attachments.reduce((sum, entry) => sum + entry.size, 0))}`}
+              </span>
+              <button
+                type="button"
+                className={styles.attachTrayClear}
+                onClick={() => setAttachments([])}
+              >
+                Remove all
+              </button>
+            </div>
+            <div className={styles.attachTrayList}>
+              {attachments.map((attachment, index) => renderAttachChip(attachment, index, true))}
+              {attachmentsLoading &&
+                attachments.length === 0 &&
+                Array.from({ length: 2 }).map((_, index) => (
+                  <div key={`skeleton-${index}`} className={`${styles.attachChip} ${styles.attachChipSkeleton}`} aria-hidden>
+                    <span className={styles.skelBar} />
+                  </div>
+                ))}
+            </div>
+            {attachments.some(entry => entry.shareId || entry.size > ATTACH_LIMIT_BYTES) && (
+              <span className={styles.attachNote}>files over 20MB, or over 25MB together, and files sent as links go out as download links</span>
+            )}
+            {attachments.every(entry => !entry.shareId && entry.size <= ATTACH_LIMIT_BYTES) && (
+              <span className={styles.attachNoteMuted}>attachments send immediately (no delay)</span>
+            )}
+          </div>
+        )}
+      </div>
+
+      <div className={styles.composeFoot}>
+        <button className={styles.sendBtn} onClick={sendEmail} disabled={sending} type="button">
+          {sending ? 'Sending…' : compose.delayKey === '0' ? 'Send' : 'Send'}
+        </button>
+        {attachments.some(entry => !entry.shareId) ? (
+          <span className={styles.sendNowNote} title="Resend can't schedule a send that carries attachments, so it goes out right away.">
+            Sends now · attachments can’t be scheduled
+          </span>
+        ) : (
+          <>
+            <MailSelect
+              value={compose.delayKey}
+              options={DELAY_OPTIONS.map(option => ({ value: option.key, label: option.label }))}
+              onChange={key => setCompose(data => ({ ...data, delayKey: key }))}
+              ariaLabel="Send delay"
+              buttonClassName={styles.delaySelectBtn}
+            />
+            {compose.delayKey === 'custom' && (
+              <input
+                type="datetime-local"
+                className={styles.datetime}
+                value={compose.customDate}
+                onChange={event => setCompose(data => ({ ...data, customDate: event.target.value }))}
+              />
+            )}
+          </>
+        )}
+        {composeError && renderSendError(composeFailure, () => setComposeError(''), styles.composeError)}
+        <span className={styles.footSpacer} />
+        <button
+          className={`${styles.attachBtn} ${composeTracked ? '' : styles.attachBtnActive}`}
+          onClick={() => setCompose(data => ({ ...data, track: !(data.track ?? trackOpensDefault) }))}
+          title={composeTracked ? 'An invisible image reports when this email is opened. Click to send it without one.' : 'This email goes out without the open-tracking image. Click to track opens.'}
+          aria-pressed={composeTracked}
+          type="button"
+        >
+          {composeTracked ? ICONS.eye : ICONS.eyeOff}
+          <span>{composeTracked ? 'Tracking on' : 'Not tracked'}</span>
+        </button>
+        <button
+          className={`${styles.attachBtn} ${attachments.length ? styles.attachBtnActive : ''}`}
+          onClick={() => fileRef.current?.click()}
+          aria-label={attachments.length ? `${attachments.length} files attached — add more` : 'Attach files'}
+          title="Attach files"
+          type="button"
+        >
+          {ICONS.attach}
+          <span>Attach</span>
+          {attachments.length > 0 && <span className={styles.attachBadge}>{attachments.length}</span>}
+        </button>
+        <input
+          ref={fileRef}
+          type="file"
+          multiple
+          hidden
+          onChange={event => {
+            onPickFiles(event.target.files)
+            event.target.value = ''
+          }}
+        />
+      </div>
+    </div>
+  ) : null
+
   return (
     <div
       className={`${styles.app} ${readerIdle ? styles.appListWide : ''} ${readerIdle !== settledIdle ? styles.appListEasing : ''}`}
@@ -10941,540 +11449,58 @@ export default function DevMailPage() {
       )}
 
       {(parkedComposes.length > 0 || composeOpen) && (() => {
-        const openAllowance = composeHasRoom() ? MAX_OPEN_COMPOSE - (composeOpen && !composeMinimised ? 1 : 0) : 0
-        let openLeft = openAllowance
-        const shown = [...parkedComposes].reverse().map(entry => {
-          const open = !entry.minimised && openLeft > 0
-          if (open) openLeft -= 1
-          return { entry, open }
-        }).reverse()
-        if (!shown.length) return null
+        const slot = activeSlot === null ? parkedComposes.length : Math.min(activeSlot, parkedComposes.length)
+        const renderCard = (entry: ParkedCompose) => {
+          const title = entry.data.subject.trim() || composeTitle(entry.data)
+          const restore = (event: React.MouseEvent) => restoreParkedCompose(entry.key, event.currentTarget)
+          return (
+            <div key={entry.key} className={styles.parkedCompose} data-parked-key={entry.key}>
+              <div className={styles.composeHead} onClick={restore}>
+                <span className={styles.parkedTitle}>{title}</span>
+                <div className={styles.composeHeadActions} onClick={event => event.stopPropagation()}>
+                  <button type="button" className={styles.composeIconBtn} aria-label="Open" title="Open" onClick={restore}>
+                    {ICONS.expand}
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.composeIconBtn}
+                    aria-label="Close (kept in Drafts)"
+                    title="Close (kept in Drafts)"
+                    onClick={() => closeParkedCompose(entry.key)}
+                  >
+                    {ICONS.close}
+                  </button>
+                </div>
+              </div>
+              <button type="button" className={styles.parkedBody} onClick={restore} aria-label={`Continue writing ${title}`}>
+                <span className={styles.parkedLine}><strong>To</strong> {entry.data.to.map(parseAddress).join(', ') || '—'}</span>
+                {entry.data.subject.trim() && (
+                  <span className={styles.parkedLine}><strong>Subject</strong> {entry.data.subject.trim()}</span>
+                )}
+                <span className={styles.parkedText}>{htmlToPlainText(entry.data.bodyHtml) || entry.data.markdown || ' '}</span>
+                {entry.attachments.length > 0 && (
+                  <span className={styles.parkedLine}>{ICONS.attach} {entry.attachments.length === 1 ? '1 file' : `${entry.attachments.length} files`}</span>
+                )}
+              </button>
+            </div>
+          )
+        }
+        const row = composeInRow
+          ? [...parkedComposes.slice(0, slot).map(renderCard), composePanel, ...parkedComposes.slice(slot).map(renderCard)]
+          : [...parkedComposes.map(renderCard), composePanel]
         return (
           <div
-            className={`${styles.composeDock} ${composeOpen && composeExpanded && !composeMinimised ? styles.composeDockBeside : ''} ${composeOpen && !composeExpanded && !composeMinimised ? styles.composeDockDocked : ''} ${composeOpen && composeMinimised ? styles.composeDockMin : ''}`}
+            className={`${styles.composeDock} ${composeOpen && composeExpanded && !composeMinimised ? styles.composeDockBeside : ''} ${composeOpen && composeInRow && !composeMinimised ? styles.composeDockDocked : ''} ${composeOpen && composeMinimised && !composeInRow ? styles.composeDockMin : ''}`}
             data-compose-keep
             onWheel={event => {
               if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) event.currentTarget.scrollLeft += event.deltaY
             }}
           >
-            {shown.map(({ entry, open }) => {
-              const title = entry.data.subject.trim() || composeTitle(entry.data)
-              const restore = (event: React.MouseEvent) => restoreParkedCompose(entry.key, event.currentTarget)
-              return (
-                <div key={entry.key} className={`${styles.parkedCompose} ${open ? styles.parkedComposeOpen : ''}`}>
-                  <div className={styles.composeHead} onClick={restore}>
-                    <span className={styles.parkedTitle}>{title}</span>
-                    <div className={styles.composeHeadActions} onClick={event => event.stopPropagation()}>
-                      <button
-                        type="button"
-                        className={styles.composeIconBtn}
-                        aria-label={open ? 'Minimise' : 'Open'}
-                        title={open ? 'Minimise' : 'Open'}
-                        onClick={event => {
-                          if (open) setParkedComposes(current => current.map(parked => (parked.key === entry.key ? { ...parked, minimised: true } : parked)))
-                          else restore(event)
-                        }}
-                      >
-                        {open ? ICONS.minimise : ICONS.expand}
-                      </button>
-                      <button
-                        type="button"
-                        className={styles.composeIconBtn}
-                        aria-label="Close (kept in Drafts)"
-                        title="Close (kept in Drafts)"
-                        onClick={() => setParkedComposes(current => current.filter(parked => parked.key !== entry.key))}
-                      >
-                        {ICONS.close}
-                      </button>
-                    </div>
-                  </div>
-                  <button type="button" className={styles.parkedBody} onClick={restore} aria-label={`Continue writing ${title}`}>
-                    <span className={styles.parkedLine}><strong>To</strong> {entry.data.to.map(parseAddress).join(', ') || '—'}</span>
-                    {entry.data.subject.trim() && (
-                      <span className={styles.parkedLine}><strong>Subject</strong> {entry.data.subject.trim()}</span>
-                    )}
-                    <span className={styles.parkedText}>{htmlToPlainText(entry.data.bodyHtml) || entry.data.markdown || ' '}</span>
-                    {entry.attachments.length > 0 && (
-                      <span className={styles.parkedLine}>{ICONS.attach} {entry.attachments.length === 1 ? '1 file' : `${entry.attachments.length} files`}</span>
-                    )}
-                  </button>
-                </div>
-              )
-            })}
+            {row}
           </div>
         )
       })()}
 
-      {composeOpen && (
-        <>
-          <div
-            ref={composeRef}
-            className={`${styles.compose} ${composeExpanded && !composeMinimised ? styles.composeExpanded : ''} ${composeFull && !composeMinimised ? styles.composeFull : ''} ${composeMinimised ? styles.composeMin : ''}`}
-            role="region"
-            aria-label="Compose email"
-            data-composing
-          >
-            {!composeMinimised && !composeExpanded && !composeFull && (
-              <>
-                <div className={`${styles.composeGrip} ${styles.composeGripLeft}`} aria-hidden title="Drag to resize · double-click to reset" onPointerDown={event => startComposeResize(event, { left: true, top: false })} onDoubleClick={resetComposeSize} />
-                <div className={`${styles.composeGrip} ${styles.composeGripTop}`} aria-hidden title="Drag to resize · double-click to reset" onPointerDown={event => startComposeResize(event, { left: false, top: true })} onDoubleClick={resetComposeSize} />
-                <div className={`${styles.composeGrip} ${styles.composeGripCorner}`} aria-hidden title="Drag to resize · double-click to reset" onPointerDown={event => startComposeResize(event, { left: true, top: true })} onDoubleClick={resetComposeSize} />
-              </>
-            )}
-            <div
-              className={styles.composeHead}
-              onClick={composeMinimised ? () => setComposeMinimised(false) : undefined}
-            >
-              <h2 className={styles.composeTitle}>{composeMinimised ? compose.subject.trim() || composeTitle(compose) : composeTitle(compose)}</h2>
-              {!composeMinimised && (
-                <span className={styles.composeHint}>
-                  drafts autosave<span className={styles.composeHintKeys}> · Esc to close</span>
-                </span>
-              )}
-              <div className={styles.composeHeadActions} onClick={event => event.stopPropagation()}>
-                <button
-                  className={styles.composeIconBtn}
-                  onClick={() => setComposeMinimised(minimised => !minimised)}
-                  type="button"
-                  aria-label={composeMinimised ? 'Open' : 'Minimise'}
-                  title={composeMinimised ? 'Open' : 'Minimise'}
-                >
-                  {composeMinimised ? ICONS.expand : ICONS.minimise}
-                </button>
-                {!composeMinimised && (
-                  <button
-                    className={`${styles.composeIconBtn} ${styles.composeExpandBtn}`}
-                    onClick={() => setComposeExpanded(open => !open)}
-                    type="button"
-                    aria-pressed={composeExpanded}
-                    aria-label={composeExpanded ? 'Shrink back to a panel' : 'Open full width'}
-                    title={composeExpanded ? 'Shrink back to a panel' : 'Open full width'}
-                  >
-                    {composeExpanded ? ICONS.shrink : ICONS.expand}
-                  </button>
-                )}
-                <button className={`${styles.composeIconBtn} ${styles.composeIconDanger}`} onClick={discardCompose} type="button" aria-label="Discard" title="Discard">
-                  {ICONS.trash}
-                </button>
-                <button className={styles.composeIconBtn} onClick={closeCompose} type="button" aria-label="Close" title="Close (kept in Drafts)">
-                  {ICONS.close}
-                </button>
-              </div>
-            </div>
-            {composeMinimised && (
-              <button type="button" className={`${styles.parkedBody} ${styles.composeMinPreview}`} onClick={() => setComposeMinimised(false)} aria-label="Continue writing">
-                <span className={styles.parkedLine}><strong>To</strong> {compose.to.map(parseAddress).join(', ') || '—'}</span>
-                {compose.subject.trim() && (
-                  <span className={styles.parkedLine}><strong>Subject</strong> {compose.subject.trim()}</span>
-                )}
-                <span className={styles.parkedText}>{htmlToPlainText(compose.bodyHtml) || compose.markdown || ' '}</span>
-              </button>
-            )}
-            <div
-              className={`${styles.composeBody} ${dragState !== 'idle' ? styles.composeBodyArmed : ''} ${dragState === 'over' ? styles.composeBodyOver : ''}`}
-              onDragEnter={event => {
-                if (Array.from(event.dataTransfer.types).includes('Files')) setDragState('over')
-              }}
-              onDragOver={event => {
-                if (!Array.from(event.dataTransfer.types).includes('Files')) return
-                event.preventDefault()
-                event.dataTransfer.dropEffect = 'copy'
-                setDragState('over')
-              }}
-              onDragLeave={event => {
-                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
-                  setDragState(dragDepth.current > 0 ? 'armed' : 'idle')
-                }
-              }}
-              onDrop={event => {
-                if (!Array.from(event.dataTransfer.types).includes('Files')) return
-                event.preventDefault()
-                event.stopPropagation()
-                dragDepth.current = 0
-                setDragState('idle')
-                onPickFiles(event.dataTransfer.files)
-              }}
-            >
-              {dragState !== 'idle' && (
-                <div className={`${styles.dropVeil} ${dragState === 'over' ? styles.dropVeilOver : ''}`}>
-                  <div className={styles.dropVeilInner}>
-                    {ICONS.attach}
-                    <strong>{dragState === 'over' ? 'Release to attach' : 'Drop files to attach'}</strong>
-                    <span>Up to 100MB each</span>
-                  </div>
-                </div>
-              )}
-              <div className={styles.fieldRow}>
-                <span className={styles.fieldLabel}>From</span>
-                <input
-                  value={compose.fromName}
-                  onChange={event => setCompose(data => ({ ...data, fromName: event.target.value }))}
-                  placeholder="Sender name"
-                />
-                {choosesSender ? (
-                  <MailSelect
-                    value={senderFor(draftMailbox)}
-                    options={sendFromOptions}
-                    ariaLabel="Send from mailbox"
-                    buttonClassName={styles.sendFromBtn}
-                    onChange={value => setDraftMailbox(value)}
-                  />
-                ) : (
-                  <span className={styles.composeHint}>via {sendingAddress}</span>
-                )}
-              </div>
-              <div className={styles.fieldRow}>
-                <span className={styles.fieldLabel}>To</span>
-                <ChipField chips={compose.to} onChange={next => setCompose(data => ({ ...data, to: next }))} placeholder="someone@example.com" suggest={suggestContacts} blocked={blockedMap} />
-                <button
-                  className={`${styles.ccToggle} ${showCcBcc ? styles.ccToggleOn : ''}`}
-                  onClick={() => {
-                    setCcAuto(false)
-                    setShowCcBcc(open => !open)
-                  }}
-                  aria-expanded={showCcBcc}
-                  type="button"
-                >
-                  Cc/Bcc
-                  {!showCcBcc && compose.cc.length + compose.bcc.length > 0 && (
-                    <span className={styles.ccToggleCount}>{compose.cc.length + compose.bcc.length}</span>
-                  )}
-                </button>
-              </div>
-              <div ref={ccRowsRef} className={`${styles.ccRows} ${showCcBcc ? styles.ccRowsOpen : ''}`} inert={!showCcBcc}>
-                <div className={styles.ccRowsInner}>
-                  <div className={styles.fieldRow}>
-                    <span className={styles.fieldLabel}>Cc</span>
-                    <ChipField chips={compose.cc} onChange={next => setCompose(data => ({ ...data, cc: next }))} placeholder="cc@example.com" suggest={suggestContacts} blocked={blockedMap} />
-                  </div>
-                  <div className={styles.fieldRow}>
-                    <span className={styles.fieldLabel}>Bcc</span>
-                    <ChipField chips={compose.bcc} onChange={next => setCompose(data => ({ ...data, bcc: next }))} placeholder="bcc@example.com" suggest={suggestContacts} blocked={blockedMap} />
-                  </div>
-                  <div className={styles.fieldRow}>
-                    <span className={styles.fieldLabel}>Reply</span>
-                    <input
-                      value={compose.replyTo}
-                      onChange={event => setCompose(data => ({ ...data, replyTo: event.target.value }))}
-                      placeholder="reply-to@example.com (optional)"
-                    />
-                  </div>
-                </div>
-              </div>
-              <BlockedNote
-                recipients={[...compose.to, ...compose.cc, ...compose.bcc]}
-                blocked={blockedMap}
-                onRemove={address => {
-                  const keep = (chip: string) => parseAddress(chip).toLowerCase() !== address
-                  setCompose(data => ({ ...data, to: data.to.filter(keep), cc: data.cc.filter(keep), bcc: data.bcc.filter(keep) }))
-                }}
-              />
-              <div className={styles.fieldRow}>
-                <span className={styles.fieldLabel}>Subj</span>
-                <input
-                  value={compose.subject}
-                  onChange={event => setCompose(data => ({ ...data, subject: event.target.value }))}
-                  placeholder="Subject"
-                />
-              </div>
-
-
-              {compose.campaign.kind && (
-                <div className={styles.campaign}>
-                  <div className={styles.campaignHead}>
-                    <span className={styles.campaignTag}>
-                      {compose.campaign.kind === 'academy' ? 'Academy follow-up' : 'Contact follow-up'}
-                    </span>
-                    <button
-                      type="button"
-                      className={styles.campaignClear}
-                      onClick={() => setCompose(data => ({ ...data, campaign: EMPTY_CAMPAIGN, htmlDirty: false, htmlSource: '' }))}
-                    >
-                      Clear template
-                    </button>
-                  </div>
-                  <div className={styles.campaignGrid}>
-                    <label className={styles.campaignField}>
-                      <span>First name</span>
-                      <input
-                        value={compose.campaign.firstName}
-                        placeholder="Recipient's first name"
-                        onChange={event =>
-                          setCompose(data => ({ ...data, campaign: { ...data.campaign, firstName: event.target.value } }))
-                        }
-                      />
-                    </label>
-                    {compose.campaign.kind === 'academy' ? (
-                      <>
-                        <label className={styles.campaignField}>
-                          <span>Cohort date</span>
-                          <input
-                            value={compose.campaign.cohortDate}
-                            placeholder="e.g. 1 June"
-                            onChange={event =>
-                              setCompose(data => ({ ...data, campaign: { ...data.campaign, cohortDate: event.target.value } }))
-                            }
-                          />
-                        </label>
-                        <div className={styles.campaignFieldWide}>
-                          <span className={styles.campaignLabel}>Courses (up to {MAX_COURSES})</span>
-                          <div className={styles.campaignChips}>
-                            {ACADEMY_COURSES.map(course => {
-                              const active = compose.campaign.courses.includes(course)
-                              return (
-                                <button
-                                  key={course}
-                                  type="button"
-                                  className={`${styles.campaignChip} ${active ? styles.campaignChipOn : ''}`}
-                                  onClick={() =>
-                                    setCompose(data => {
-                                      const has = data.campaign.courses.includes(course)
-                                      let next = data.campaign.courses
-                                      if (has) next = next.filter(entry => entry !== course)
-                                      else if (next.length < MAX_COURSES) next = [...next, course]
-                                      else return data
-                                      return { ...data, campaign: { ...data.campaign, courses: next } }
-                                    })
-                                  }
-                                >
-                                  {course}
-                                </button>
-                              )
-                            })}
-                          </div>
-                        </div>
-                      </>
-                    ) : (
-                      <>
-                        <div className={styles.campaignField}>
-                          <span className={styles.campaignLabel}>Project type</span>
-                          <MailSelect
-                            value={compose.campaign.projectType}
-                            options={PROJECT_TYPES.map(type => ({ value: type, label: type }))}
-                            onChange={type =>
-                              setCompose(data => ({ ...data, campaign: { ...data.campaign, projectType: type } }))
-                            }
-                            ariaLabel="Project type"
-                            buttonClassName={styles.campaignSelectBtn}
-                          />
-                        </div>
-                        <label className={styles.campaignToggle}>
-                          <input
-                            type="checkbox"
-                            checked={compose.campaign.includeAcademy}
-                            onChange={event =>
-                              setCompose(data => ({ ...data, campaign: { ...data.campaign, includeAcademy: event.target.checked } }))
-                            }
-                          />
-                          <span>Include the Academy section</span>
-                        </label>
-                      </>
-                    )}
-                  </div>
-                  <button type="button" className={styles.campaignBuild} onClick={buildCampaign}>
-                    Build email →
-                  </button>
-                </div>
-              )}
-
-              {!compose.campaign.kind && (
-                <RichEditor
-                  html={compose.bodyHtml}
-                  onChange={html => {
-                    setCompose(data => ({ ...data, bodyHtml: html, htmlDirty: false }))
-                    if (showCcBcc) {
-                      setCcAuto(false)
-                      setShowCcBcc(false)
-                    }
-                  }}
-                  placeholder="Write your message"
-                  uploadImage={uploadInlineImage}
-                  fonts={(settings.fonts ?? []).map(font => font.name)}
-                  fontFaceCss={fontCss}
-                  baseFont={defaultFont}
-                  writing={writingSettings}
-                  onWritingChange={saveWriting}
-                  templates={templates}
-                  onSaveTemplate={saveTemplate}
-                  onDeleteTemplate={deleteTemplate}
-                  templateContext={{
-                    firstName: firstNameFromAddress(compose.to[0]),
-                    email: compose.to[0],
-                    senderName: compose.fromName || settings.senderName || account?.name || undefined,
-                  }}
-                  companyWords={companyWords}
-                  onCompanyWords={isAdmin ? saveCompanyWords : undefined}
-                  isAdmin={isAdmin}
-                  onSubmit={() => void sendEmail()}
-                  requestHeaders={apiHeaders}
-                />
-              )}
-              {compose.quoteHtml && !compose.campaign.kind && (
-                <details className={styles.composeQuote}>
-                  <summary className={styles.composeQuoteLabel}>Quoted message</summary>
-                  <iframe className={styles.composeQuoteFrame} sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" srcDoc={frameHtml(resolveInlineImages(compose.quoteHtml, compose.quoteImages, window.location.origin), true, readerSpacing, resolvedTheme)} title="Quoted message" />
-                </details>
-              )}
-              {/* The signature is appended on send, so show it here rather than leaving the
-                  composer looking as though the message will go out without one. It reads
-                  from the same value the send path uses, so a mailbox that has written
-                  nothing still sees the house signature it will actually send. */}
-              {compose.useSignature && !compose.campaign.kind && signatureBody.trim() && (
-                <div className={`${styles.composeSignature} ${sigExpanded ? styles.composeSignatureOpen : ''}`}>
-                  <div className={styles.composeSignatureBar}>
-                    <button
-                      type="button"
-                      className={styles.composeSignatureLabel}
-                      onClick={toggleSignature}
-                      aria-expanded={sigExpanded}
-                    >
-                      {ownSignature ? 'Signature' : 'Signature · default'}
-                      <span className={styles.composeSignatureChevron} aria-hidden>{sigExpanded ? '▾' : '▸'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className={styles.composeSignatureEdit}
-                      onClick={() => { setSignatureTab(isAdmin && !ownSignature ? 'company' : 'personal'); setSettingsTab('signature'); setSettingsOpen(true) }}
-                    >
-                      Edit
-                    </button>
-                  </div>
-                  {signatureMarkSrc && (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img className={styles.composeSignatureLogo} src={signatureMarkSrc} alt="" />
-                  )}
-                  <div
-                    className={styles.composeSignatureBody}
-                    onClick={expandSignatureFromBody}
-                    dangerouslySetInnerHTML={{ __html: asRichHtml(signatureBody) }}
-                  />
-                  <button
-                    type="button"
-                    className={styles.composeSignatureMore}
-                    onClick={toggleSignature}
-                    aria-expanded={sigExpanded}
-                  >
-                    {sigExpanded ? 'Show less' : 'Show full signature'}
-                  </button>
-                </div>
-              )}
-              {compose.campaign.kind && !compose.htmlDirty && (
-                <div className={styles.campaignHint}>Fill the fields above, then Build email to preview and send.</div>
-              )}
-
-              {compose.htmlDirty && (
-                <div className={styles.attachRow}>
-                  <button
-                    type="button"
-                    className={styles.toolBtn}
-                    onClick={() => setCompose(data => ({ ...data, htmlDirty: false, htmlSource: '' }))}
-                  >
-                    ← back to editor content
-                  </button>
-                </div>
-              )}
-
-              {(attachments.length > 0 || attachmentsLoading) && (
-                <div className={styles.attachTray}>
-                  <div className={styles.attachTrayHead}>
-                    {ICONS.attach}
-                    <span className={styles.attachTrayCount}>
-                      {attachmentsLoading && attachments.length === 0
-                        ? 'Fetching attachments…'
-                        : `${attachments.length} file${attachments.length > 1 ? 's' : ''} · ${formatBytes(attachments.reduce((sum, entry) => sum + entry.size, 0))}`}
-                    </span>
-                    <button
-                      type="button"
-                      className={styles.attachTrayClear}
-                      onClick={() => setAttachments([])}
-                    >
-                      Remove all
-                    </button>
-                  </div>
-                  <div className={styles.attachTrayList}>
-                    {attachments.map((attachment, index) => renderAttachChip(attachment, index, true))}
-                    {attachmentsLoading &&
-                      attachments.length === 0 &&
-                      Array.from({ length: 2 }).map((_, index) => (
-                        <div key={`skeleton-${index}`} className={`${styles.attachChip} ${styles.attachChipSkeleton}`} aria-hidden>
-                          <span className={styles.skelBar} />
-                        </div>
-                      ))}
-                  </div>
-                  {attachments.some(entry => entry.shareId || entry.size > ATTACH_LIMIT_BYTES) && (
-                    <span className={styles.attachNote}>files over 20MB, or over 25MB together, and files sent as links go out as download links</span>
-                  )}
-                  {attachments.every(entry => !entry.shareId && entry.size <= ATTACH_LIMIT_BYTES) && (
-                    <span className={styles.attachNoteMuted}>attachments send immediately (no delay)</span>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <div className={styles.composeFoot}>
-              <button className={styles.sendBtn} onClick={sendEmail} disabled={sending} type="button">
-                {sending ? 'Sending…' : compose.delayKey === '0' ? 'Send' : 'Send'}
-              </button>
-              {attachments.some(entry => !entry.shareId) ? (
-                <span className={styles.sendNowNote} title="Resend can't schedule a send that carries attachments, so it goes out right away.">
-                  Sends now · attachments can’t be scheduled
-                </span>
-              ) : (
-                <>
-                  <MailSelect
-                    value={compose.delayKey}
-                    options={DELAY_OPTIONS.map(option => ({ value: option.key, label: option.label }))}
-                    onChange={key => setCompose(data => ({ ...data, delayKey: key }))}
-                    ariaLabel="Send delay"
-                    buttonClassName={styles.delaySelectBtn}
-                  />
-                  {compose.delayKey === 'custom' && (
-                    <input
-                      type="datetime-local"
-                      className={styles.datetime}
-                      value={compose.customDate}
-                      onChange={event => setCompose(data => ({ ...data, customDate: event.target.value }))}
-                    />
-                  )}
-                </>
-              )}
-              {composeError && renderSendError(composeFailure, () => setComposeError(''), styles.composeError)}
-              <span className={styles.footSpacer} />
-              <button
-                className={`${styles.attachBtn} ${composeTracked ? '' : styles.attachBtnActive}`}
-                onClick={() => setCompose(data => ({ ...data, track: !(data.track ?? trackOpensDefault) }))}
-                title={composeTracked ? 'An invisible image reports when this email is opened. Click to send it without one.' : 'This email goes out without the open-tracking image. Click to track opens.'}
-                aria-pressed={composeTracked}
-                type="button"
-              >
-                {composeTracked ? ICONS.eye : ICONS.eyeOff}
-                <span>{composeTracked ? 'Tracking on' : 'Not tracked'}</span>
-              </button>
-              <button
-                className={`${styles.attachBtn} ${attachments.length ? styles.attachBtnActive : ''}`}
-                onClick={() => fileRef.current?.click()}
-                aria-label={attachments.length ? `${attachments.length} files attached — add more` : 'Attach files'}
-                title="Attach files"
-                type="button"
-              >
-                {ICONS.attach}
-                <span>Attach</span>
-                {attachments.length > 0 && <span className={styles.attachBadge}>{attachments.length}</span>}
-              </button>
-              <input
-                ref={fileRef}
-                type="file"
-                multiple
-                hidden
-                onChange={event => {
-                  onPickFiles(event.target.files)
-                  event.target.value = ''
-                }}
-              />
-            </div>
-          </div>
-        </>
-      )}
 
       {settingsOpen && (
         <div className={styles.settingsScrim} onClick={closeSettings}>

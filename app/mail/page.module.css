@@ -2810,21 +2810,30 @@
   top: auto;
   bottom: 0;
   height: auto;
-  width: min(300px, calc(100vw / var(--ui-zoom, 1) - 48px));
+  width: min(var(--park-w), calc(100vw / var(--ui-zoom, 1) - 48px));
   border-bottom: none;
   border-radius: var(--radius-card) var(--radius-card) 0 0;
   animation: none;
 }
+.composeInRow {
+  position: relative;
+  right: auto;
+  bottom: auto;
+  flex-shrink: 0;
+  scroll-snap-align: end;
+}
 .composeMin > :not(.composeHead):not(.composeMinPreview) { display: none; }
-.compose .composeMinPreview { height: auto; max-height: 132px; gap: 5px; padding: 10px 16px 12px; cursor: pointer; }
+.compose .composeMinPreview { height: var(--park-body-h); gap: 5px; padding: 10px 14px; cursor: pointer; }
 .compose:not(.composeMin) .composeMinPreview { display: none; }
-.composeMin .composeHead { cursor: pointer; padding: 8px 8px 8px 16px; border-bottom: none; }
+.composeMin .composeHead { cursor: pointer; padding: 8px 8px 8px 14px; border-bottom: 1px solid var(--nc-line-1); }
 .composeMin .composeTitle { overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1 1 auto; }
 .composeDock {
+  --park-w: 260px;
+  --park-body-h: 112px;
   position: fixed;
   bottom: 0;
   right: 24px;
-  z-index: 425;
+  z-index: 430;
   display: flex;
   align-items: flex-end;
   gap: 12px;
@@ -2836,7 +2845,9 @@
   scrollbar-width: thin;
   padding-top: 12px;
 }
-.composeDockDocked { right: calc(var(--compose-w, 700px) + 36px); bottom: 24px; }
+.composeDockDocked { bottom: 24px; }
+.composeDockDocked .parkedCompose,
+.composeDockDocked .composeMin { border-bottom: 1px solid var(--nc-line-2); border-radius: var(--radius-card); }
 .composeGrip {
   position: absolute;
   z-index: 2;
@@ -2886,13 +2897,9 @@
 .composeGrip:active::before { opacity: 1; }
 .composeGripLeft:hover::before,
 .composeGripTop:hover::before { background: var(--nc-violet-500); }
-@media (max-width: 1399px) {
-  .composeDockDocked { right: 24px; bottom: 0; }
-}
-.composeDockMin { right: calc(300px + 36px); }
-.composeDockBeside { right: auto; left: calc(var(--rail-w, 236px) + 12px); max-width: calc(var(--list-w, 400px) - 24px); }
+.composeDockBeside { z-index: 520; right: auto; left: calc(var(--rail-w, 236px) + 12px); max-width: calc(var(--list-w, 400px) - 24px); }
 .parkedCompose {
-  width: 240px;
+  width: var(--park-w);
   flex-shrink: 0;
   scroll-snap-align: end;
   animation: ncParkIn .32s cubic-bezier(.22, 1, .36, 1) both;
@@ -2905,14 +2912,9 @@
   box-shadow: 0 20px 50px -24px rgba(0,0,0,.7);
   overflow: hidden;
 }
-@media (min-width: 1400px) {
-  .composeDockDocked .parkedCompose { border-bottom: 1px solid var(--nc-line-2); border-radius: var(--radius-card); }
-}
-.parkedComposeOpen { width: 320px; }
 .parkedCompose .composeHead { cursor: pointer; padding: 8px 8px 8px 14px; border-bottom: 1px solid var(--nc-line-1); }
 .parkedCompose:hover { border-color: var(--nc-violet-500); }
-.parkedCompose .parkedBody { height: 112px; gap: 5px; padding: 10px 14px; cursor: pointer; }
-.parkedComposeOpen .parkedBody { height: 300px; gap: 8px; padding: 12px 14px; cursor: text; }
+.parkedCompose .parkedBody { height: var(--park-body-h); gap: 5px; padding: 10px 14px; cursor: pointer; }
 @keyframes ncParkIn { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
 .parkedTitle {
   flex: 1 1 auto;
@@ -8732,8 +8734,7 @@
   }
   .composeDock { right: 12px; flex-direction: column; align-items: stretch; gap: 0; }
   .composeDockMin { right: 12px; bottom: 47px; }
-  .parkedCompose,
-  .parkedComposeOpen { width: min(300px, calc(100vw - 24px)); border-radius: var(--radius-card) var(--radius-card) 0 0; }
+  .parkedCompose { width: min(300px, calc(100vw - 24px)); border-radius: var(--radius-card) var(--radius-card) 0 0; }
   .listHead {
     padding-right: 106px;
   }
