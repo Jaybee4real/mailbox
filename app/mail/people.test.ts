@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { openSummary, personLabel } from './open-tracking.ts'
+import { openSummary } from './open-tracking.ts'
+import { namesShownIn, personLabel, personShort } from './people.ts'
 
 const names = new Map([['ada@example.com', 'Ada Obi']])
 const time = (iso: string) => iso.slice(0, 10)
@@ -34,4 +35,17 @@ test('several recipients are counted together, never named', () => {
 test('a tracked message nobody opened says so; an untracked one shows nothing', () => {
   assert.equal(openSummary({ tracked: true, openCount: 0, openedAt: null }, ['a@x.com'], raw => raw, time)?.title, 'Not opened yet')
   assert.equal(openSummary({ tracked: false, openCount: 0, openedAt: null }, ['a@x.com'], raw => raw, time), null)
+})
+
+test('a short label is the first name when names are shown, the address before the @ otherwise', () => {
+  assert.equal(personShort('ada@example.com', names, true), 'Ada')
+  assert.equal(personShort('ada@example.com', names, false), 'ada')
+  assert.equal(personShort('tom@example.com', names, true), 'tom')
+})
+
+test('a folder follows the general choice unless it has its own', () => {
+  assert.equal(namesShownIn(undefined, 'inbox'), false)
+  assert.equal(namesShownIn({ everywhere: true }, 'sent'), true)
+  assert.equal(namesShownIn({ everywhere: true, folders: { sent: false } }, 'sent'), false)
+  assert.equal(namesShownIn({ everywhere: false, folders: { inbox: true } }, 'inbox'), true)
 })

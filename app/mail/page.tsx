@@ -78,7 +78,8 @@ import { readDeepLink, spacedCode, type DeepLink } from '@/lib/deep-links'
 import { startProductAnalytics } from '@/lib/monitoring.client'
 import { parseAddress, replyAllFor, replyFor } from './recipients'
 import { quoteDate, quoteSender, readerDate, senderLabel, senderName } from './mail-format'
-import { openSummary, personLabel } from './open-tracking'
+import { openSummary } from './open-tracking'
+import { namesShownIn, peopleLine, personLabel, personShort, type NameDisplay } from './people'
 import TipCarousel, { type Tip } from './TipCarousel'
 import EmptyState from './EmptyState'
 import { SHORTCUT_SHEET, resolveShortcut, type Chord, type ShortcutAction } from './shortcuts'
@@ -552,7 +553,7 @@ type MailSettings = {
   replyAllDefault: boolean
   subjectPrefixes?: boolean
   keyboardShortcuts?: boolean
-  activityNames?: boolean
+  showNames?: NameDisplay
   /** Whether a message in a conversation folds away, or stays open so the thread reads straight through. */
   threadMessages?: 'collapsible' | 'open'
   ticker?: TickerSettings
@@ -4223,11 +4224,24 @@ export default function DevMailPage() {
     folder === 'inbox' || folder === 'starred' || folder === 'snoozed' || folder === 'archived' ||
     folder === 'spam' || folder === 'trash'
 
+  const [contactNames, setContactNames] = useState<ReadonlyMap<string, string>>(() => new Map())
+  const showNames = namesShownIn(settings.showNames, folder)
+  const knownNames = useMemo(() => {
+    if (!showNames) return contactNames
+    const names = new Map(contactNames)
+    for (const mail of inboxEmails) {
+      const name = senderName(mail.from)
+      const address = parseAddress(mail.from).toLowerCase()
+      if (name && !names.has(address)) names.set(address, name)
+    }
+    return names
+  }, [showNames, contactNames, inboxEmails])
+
   const folderItems = useMemo(() => {
     const sentToItem = (entry: SentEmail) => ({
       id: entry.id,
       kind: 'sent' as const,
-      primary: `To: ${entry.to.join(', ')}`,
+      primary: `To: ${showNames ? peopleLine(entry.to, raw => personLabel(raw, knownNames, true)) : entry.to.join(', ')}`,
       subject: entry.subject,
       snippet: '',
       addressed: 'direct' as const,
@@ -4281,12 +4295,12 @@ export default function DevMailPage() {
             .filter(inThreadFolder)
             .filter(thread => !(folder === 'inbox' && hideForwarded && isAppNotification(thread.subject)))
             .map(thread => {
-              const senders = Array.from(new Set(thread.senders.map(sender => parseAddress(sender).split('@')[0] || sender)))
+              const senders = Array.from(new Set(thread.senders.map(sender => personShort(sender, knownNames, showNames))))
               return {
                 id: thread.latestId ?? thread.threadId,
                 threadId: thread.threadId as string | null,
                 kind: 'inbound' as const,
-                primary: senders.length > 1 ? `${senders.slice(0, 2).join(', ')}${senders.length > 2 ? ` +${senders.length - 2}` : ''}` : (thread.senders[0] ?? ''),
+                primary: senders.length > 1 ? `${senders.slice(0, 2).join(', ')}${senders.length > 2 ? ` +${senders.length - 2}` : ''}` : showNames && thread.senders[0] ? personLabel(thread.senders[0], knownNames, true) : (thread.senders[0] ?? ''),
                 subject: thread.subject,
                 snippet: cleanSnippet(thread.snippet).slice(0, 120),
                 time: formatRelative(thread.latestAt, now),
@@ -4308,7 +4322,7 @@ export default function DevMailPage() {
       const inboundItems = threadItems ?? [...groups.values()].map(members => {
         const sorted = [...members].sort((a, b) => new Date(b.receivedAt).getTime() - new Date(a.receivedAt).getTime())
         const latest = sorted[0]
-        const senders = Array.from(new Set(members.map(member => parseAddress(member.from).split('@')[0] || member.from)))
+        const senders = Array.from(new Set(members.map(member => personShort(member.from, knownNames, showNames))))
         // The preview reflects the newest message in the conversation — including our own
         // replies, which are stored separately from the inbound thread.
         const ownReplies = threadSentMembers(latest.id)
@@ -4322,7 +4336,7 @@ export default function DevMailPage() {
           id: latest.id,
           threadId: null as string | null,
           kind: 'inbound' as const,
-          primary: senders.length > 1 ? `${senders.slice(0, 2).join(', ')}${senders.length > 2 ? ` +${senders.length - 2}` : ''}` : latest.from,
+          primary: senders.length > 1 ? `${senders.slice(0, 2).join(', ')}${senders.length > 2 ? ` +${senders.length - 2}` : ''}` : showNames ? personLabel(latest.from, knownNames, true) : latest.from,
           subject: latest.subject,
           snippet: ownIsNewest
             ? `You: ${ownSnippet}`.slice(0, 120)
@@ -4370,7 +4384,7 @@ export default function DevMailPage() {
         .map(entry => ({
           id: entry.id,
           kind: 'draft' as const,
-          primary: entry.data.to.join(', ') || '(no recipients)',
+          primary: (showNames ? peopleLine(entry.data.to, raw => personLabel(raw, knownNames, true)) : entry.data.to.join(', ')) || '(no recipients)',
           subject: entry.data.subject || '(no subject)',
           snippet: [showMailbox && entry.mailbox ? mailboxes.find(option => option.address.toLowerCase() === entry.mailbox)?.name ?? entry.mailbox : '', draftText(entry.data).slice(0, 120)].filter(Boolean).join(' · '),
           time: formatRelative(entry.savedAt, now),
@@ -4406,7 +4420,7 @@ export default function DevMailPage() {
         labels: [...new Set(members.flatMap(entry => entry.labels ?? []))],
       }
     })
-  }, [folder, isInboundFolder, inboxEmails, drafts, mailboxAll, mailbox, mailboxes, scheduledEmails, deliveredEmails, sentSearchResults, matches, matchesInbound, matchesSent, inboxFolderPredicate, threadKeys, now, hideForwarded, threadSentMembers, detailCache, threads, search, inboxFilters, showFiltered, listShow, priorityIds, selectedId, pendingConversation])
+  }, [knownNames, showNames, folder, isInboundFolder, inboxEmails, drafts, mailboxAll, mailbox, mailboxes, scheduledEmails, deliveredEmails, sentSearchResults, matches, matchesInbound, matchesSent, inboxFolderPredicate, threadKeys, now, hideForwarded, threadSentMembers, detailCache, threads, search, inboxFilters, showFiltered, listShow, priorityIds, selectedId, pendingConversation])
   const listItems = useMemo(
     () => (folder === 'inbox' || listShow === 'all' ? folderItems : folderItems.filter(item => (listShow === 'unread' ? item.unread : item.hasAttachment))),
     [folderItems, folder, listShow],
@@ -5087,7 +5101,6 @@ export default function DevMailPage() {
 
   const contactBook = useRef<{ contacts: BookContact[]; complete: boolean; loadedAt: number } | null>(null)
   const contactBookLoad = useRef<Promise<void> | null>(null)
-  const [contactNames, setContactNames] = useState<ReadonlyMap<string, string>>(() => new Map())
   const loadContactBook = useCallback(() => {
     contactBookLoad.current ??= fetch('/api/mail/contacts?all=1', { headers: apiHeaders() })
       .then(response => response.json())
@@ -5132,22 +5145,10 @@ export default function DevMailPage() {
     if (isLoggedIn && (composeOpen || replyBar)) void loadContactBook()
   }, [isLoggedIn, composeOpen, replyBar, loadContactBook])
 
-  const activityNames = settings.activityNames !== false
-  const sentReaderOpen = Boolean(selectedSent)
   useEffect(() => {
     const fresh = contactBook.current && Date.now() - contactBook.current.loadedAt < CONTACT_BOOK_STALE_MS
-    if (isLoggedIn && sentReaderOpen && activityNames && !fresh) void loadContactBook()
-  }, [isLoggedIn, sentReaderOpen, activityNames, loadContactBook])
-  const knownNames = useMemo(() => {
-    if (!sentReaderOpen || !activityNames) return contactNames
-    const names = new Map(contactNames)
-    for (const mail of inboxEmails) {
-      const name = senderName(mail.from)
-      const address = parseAddress(mail.from).toLowerCase()
-      if (name && !names.has(address)) names.set(address, name)
-    }
-    return names
-  }, [sentReaderOpen, activityNames, contactNames, inboxEmails])
+    if (isLoggedIn && showNames && !fresh) void loadContactBook()
+  }, [isLoggedIn, showNames, loadContactBook])
 
   const saveSettings = useCallback(
     (next: MailSettings) => {
@@ -8602,9 +8603,10 @@ export default function DevMailPage() {
     )
   }
 
+  const peopleText = (people: string[]) => (showNames ? peopleLine(people, raw => personLabel(raw, knownNames, true)) : people.join(', '))
   const renderThreadMessage = (item: ThreadItem, open: boolean, layout: 'list' | 'bubbles', items: ThreadItem[]) => {
     const mine = item.kind === 'sent'
-    const from = mine ? 'You' : parseAddress(item.inbound.from)
+    const from = mine ? 'You' : personLabel(item.inbound.from, knownNames, showNames)
     const initial = (mine ? 'N' : parseAddress(item.inbound.from)[0] ?? '?').toUpperCase()
     const when = mine ? item.sent.createdAt : item.inbound.receivedAt
     const detail = mine ? detailCache[item.sent.id] : null
@@ -8618,9 +8620,9 @@ export default function DevMailPage() {
       ? { to: item.sent.to, cc: detail?.cc ?? [], bcc: detail?.bcc ?? [] }
       : { to: item.inbound.to, cc: item.inbound.cc ?? [], bcc: item.inbound.bcc ?? [] }
     const recipsLine = [
-      `to ${recips.to.join(', ') || 'you'}`,
-      recips.cc.length ? `cc ${recips.cc.join(', ')}` : '',
-      recips.bcc.length ? `bcc ${recips.bcc.join(', ')}` : '',
+      `to ${peopleText(recips.to) || 'you'}`,
+      recips.cc.length ? `cc ${peopleText(recips.cc)}` : '',
+      recips.bcc.length ? `bcc ${peopleText(recips.bcc)}` : '',
     ].filter(Boolean).join('  ·  ')
     const detailsOpen = msgDetails.has(item.id)
     const toggleMsgDetails = () =>
@@ -8836,9 +8838,9 @@ export default function DevMailPage() {
                 <span className={`${styles.threadMsgRecips} ${styles.recipsToggle}`} onClick={() => setShowFullHeaders(open => !open)}>
                   <Ticker className={styles.threadMsgRecipsText} enabled={tickerOn('readerTo')}>
                     {[
-                      `to ${headline.to.join(', ') || 'you'}`,
-                      headline.cc.length ? `cc ${headline.cc.join(', ')}` : '',
-                      headline.bcc.length ? `bcc ${headline.bcc.join(', ')}` : '',
+                      `to ${peopleText(headline.to) || 'you'}`,
+                      headline.cc.length ? `cc ${peopleText(headline.cc)}` : '',
+                      headline.bcc.length ? `bcc ${peopleText(headline.bcc)}` : '',
                     ].filter(Boolean).join('  ·  ')}
                   </Ticker>
                   <button
@@ -9384,9 +9386,9 @@ export default function DevMailPage() {
                 <span className={`${styles.threadMsgRecips} ${styles.recipsToggle}`} onClick={() => setShowFullHeaders(open => !open)}>
                   <Ticker className={styles.threadMsgRecipsText} enabled={tickerOn('readerTo')}>
                     {[
-                      `to ${selectedSent.to.join(', ')}`,
-                      (selectedDetail?.cc ?? []).length ? `cc ${(selectedDetail?.cc ?? []).join(', ')}` : '',
-                      (selectedDetail?.bcc ?? []).length ? `bcc ${(selectedDetail?.bcc ?? []).join(', ')}` : '',
+                      `to ${peopleText(selectedSent.to)}`,
+                      (selectedDetail?.cc ?? []).length ? `cc ${peopleText(selectedDetail?.cc ?? [])}` : '',
+                      (selectedDetail?.bcc ?? []).length ? `bcc ${peopleText(selectedDetail?.bcc ?? [])}` : '',
                     ].filter(Boolean).join('  ·  ')}
                   </Ticker>
                   <button
@@ -9612,7 +9614,7 @@ export default function DevMailPage() {
           {(() => {
             const everyoneSent = [...(selectedDetail?.to ?? selectedSent.to), ...(selectedDetail?.cc ?? selectedSent.cc ?? []), ...(selectedDetail?.bcc ?? selectedSent.bcc ?? [])]
             const recipientsOf = [...new Map(everyoneSent.map(raw => [parseAddress(raw).toLowerCase(), raw])).values()]
-            const nameOf = (raw: string) => personLabel(raw, knownNames, activityNames)
+            const nameOf = (raw: string) => personLabel(raw, knownNames, showNames)
             const openRow = openSummary(selectedSent, recipientsOf, nameOf, iso => new Date(iso).toLocaleString())
             const opened: MailEvent[] = openRow?.firstAt ? [{ emailId: selectedSent.id, type: 'email.opened', at: openRow.firstAt }] : []
             const recent = eventsByEmail[selectedSent.id] ?? []
@@ -9653,7 +9655,7 @@ export default function DevMailPage() {
                     </span>
                     <span
                       className={`${styles.eventOpenTitle} ${openRow.opened ? '' : styles.eventOpenWaiting}`}
-                      title={recipientsOf.length === 1 && activityNames ? parseAddress(recipientsOf[0]) : undefined}
+                      title={recipientsOf.length === 1 && showNames ? parseAddress(recipientsOf[0]) : undefined}
                     >
                       {openRow.title}
                     </span>
@@ -9698,7 +9700,7 @@ export default function DevMailPage() {
                       </div>
                       {/* Which addresses failed, not just that something did. */}
                       {/bounce|fail|complain/.test(event.type) && event.who.length > 0 && (
-                        <span className={styles.eventMeta} title={activityNames ? event.who.join(', ') : undefined}>
+                        <span className={styles.eventMeta} title={showNames ? event.who.join(', ') : undefined}>
                           {event.who.map(nameOf).join(', ')}
                         </span>
                       )}
@@ -12287,17 +12289,53 @@ export default function DevMailPage() {
                 all. Esc, the arrow keys, ⌘ Enter, ⌘ Z and ⌘ A work either way.
               </span>
             </label>
-            <label className={styles.settingsToggle}>
-              <input
-                type="checkbox"
-                checked={settings.activityNames !== false}
-                onChange={event => setMailSettings(current => ({ ...current, activityNames: event.target.checked }))}
-              />
-              <span>
-                Show people&rsquo;s names instead of their addresses in a sent message&rsquo;s activity, such as who opened it. Pointing at a
-                name shows the address.
-              </span>
-            </label>
+            <div className={styles.settingsField}>
+              <span>People</span>
+              <div className={styles.themeRow}>
+                {([
+                  [true, 'Names'],
+                  [false, 'Addresses'],
+                ] as Array<[boolean, string]>).map(([value, label]) => (
+                  <button
+                    key={label}
+                    type="button"
+                    className={`${styles.themeChip} ${(settings.showNames?.everywhere ?? false) === value ? styles.themeChipOn : ''}`}
+                    onClick={() => setMailSettings(current => ({ ...current, showNames: { everywhere: value } }))}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <p className={styles.settingsNote}>
+                Whether lists, conversations and a sent message&rsquo;s activity show people by name or by email address. A name is used
+                when the mailbox knows one. Details always shows the full address.
+              </p>
+              <span className={styles.tickerGroupName}>Names in these folders</span>
+              <div className={styles.themeRow}>
+                {(['inbox', 'starred', 'snoozed', 'sent', 'scheduled', 'drafts', 'archived', 'spam', 'trash'] as Folder[]).map(key => {
+                  const shown = namesShownIn(settings.showNames, key)
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      aria-pressed={shown}
+                      className={`${styles.themeChip} ${shown ? styles.themeChipOn : ''}`}
+                      onClick={() =>
+                        setMailSettings(current => ({
+                          ...current,
+                          showNames: {
+                            everywhere: current.showNames?.everywhere ?? false,
+                            folders: { ...current.showNames?.folders, [key]: !shown },
+                          },
+                        }))
+                      }
+                    >
+                      {folderTitles[key]}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
             <label className={styles.settingsToggle}>
               <input
                 type="checkbox"

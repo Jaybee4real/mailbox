@@ -1,6 +1,3 @@
-import { senderName } from './mail-format'
-import { parseAddress } from './recipients'
-
 export type OpenState = { tracked?: boolean; openCount: number; openedAt: string | null; lastOpenedAt?: string | null }
 
 export type OpenSummary = {
@@ -9,12 +6,6 @@ export type OpenSummary = {
   detail: string | null
   note: string | null
   firstAt: string | null
-}
-
-export function personLabel(raw: string, names: ReadonlyMap<string, string>, preferNames: boolean): string {
-  const address = parseAddress(raw)
-  if (!preferNames) return address
-  return senderName(raw) || names.get(address.toLowerCase()) || address
 }
 
 const timesLabel = (count: number) => (count === 1 ? 'once' : count === 2 ? 'twice' : `${count} times`)
