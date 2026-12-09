@@ -1536,7 +1536,7 @@ function ChipField({
           value={text}
           placeholder={chips.length ? '' : placeholder}
           name="vela-recipient-search"
-          autoComplete="off"
+          autoComplete="vela-recipient"
           autoCorrect="off"
           autoCapitalize="off"
           spellCheck={false}
