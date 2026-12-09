@@ -229,3 +229,33 @@ export function splitQuotedText(text: string): TextSplit {
   }
   return { head: head.replace(/\s+$/, ''), tail: text.slice(cut) }
 }
+
+const FORWARD_HEADER = /^\s*-{2,20}\s*Forwarded message\s*-{2,20}/i
+
+function carriesRepeat(text: string, dates: string[]): boolean {
+  return FORWARD_HEADER.test(text) && dates.some(date => text.includes(`Date: ${date}`))
+}
+
+export function dropForwardedRepeats(html: string, dates: string[]): string {
+  if (typeof window === 'undefined' || !html || !dates.length) return html
+  const doc = new DOMParser().parseFromString(html, 'text/html')
+  const matches = Array.from(doc.body.querySelectorAll('div, p, blockquote')).filter(element =>
+    carriesRepeat(element.textContent ?? '', dates),
+  )
+  const header = matches.find(element => !matches.some(other => other !== element && element.contains(other)))
+  if (!header) return html
+  let node: ChildNode | null = header
+  while (node) {
+    const next: ChildNode | null = node.nextSibling
+    node.remove()
+    node = next
+  }
+  return doc.body.innerHTML
+}
+
+export function dropForwardedRepeatsText(text: string, dates: string[]): string {
+  if (!text || !dates.length) return text
+  const match = /(?:^|\r?\n)[ \t>]*-{2,20}[ \t]?Forwarded message[ \t]?-{2,20}/i.exec(text)
+  if (!match || !carriesRepeat(text.slice(match.index).trimStart().slice(0, 600), dates)) return text
+  return text.slice(0, match.index).replace(/\s+$/, '')
+}

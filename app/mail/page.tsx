@@ -60,7 +60,7 @@ import InboxFilters from './InboxFilters'
 import { useOutsideClose } from './useOutsideClose'
 import qrcode from 'qrcode-generator'
 import Ticker, { TICKER_SPOTS, tickerDefault, tickerSettingsFrom, type TickerSettings, type TickerSpot } from './Ticker'
-import { splitQuotedTail, splitQuotedText } from './quoted'
+import { dropForwardedRepeats, dropForwardedRepeatsText, splitQuotedTail, splitQuotedText } from './quoted'
 import { ATTACH_TOTAL_LIMIT_BYTES, carriedBytes, isEmbedded, overAttachmentTotal, referencedCids, resolveInlineImages } from '@/lib/attachments'
 import { applyThreadFlagDeltas, applyThreadMove, normalizeSubject, providerEmailId, sesLocalPart } from '@/lib/threads'
 import { matchesInboxFilters, normalizeInboxFilters, type InboxFilter, type ListShow } from '@/lib/inbox-filters'
@@ -1072,7 +1072,7 @@ const readerTheme = (spacing: number, dark: boolean, ownDark: boolean) => `<styl
   details.nc-quote[open] .nc-quote-hide { display: inline; }
   /* A glimpse of what is folded, fading out under the line; clicking it opens the rest. */
   .nc-quote-peek {
-    max-height: 64px; overflow: hidden; margin-top: 8px; pointer-events: none; opacity: .75;
+    max-height: 48px; overflow: hidden; margin-top: 8px; pointer-events: none; opacity: .75;
     -webkit-mask-image: linear-gradient(to bottom, #000 0%, transparent 100%);
     mask-image: linear-gradient(to bottom, #000 0%, transparent 100%);
   }
@@ -1528,6 +1528,13 @@ function BlockedNote({ recipients, blocked, onRemove }: { recipients: string[]; 
   )
 }
 
+const withoutOrOnly = (ids: Set<string>, id: string, remove: boolean): Set<string> => {
+  if (!remove) return new Set([id])
+  const next = new Set(ids)
+  next.delete(id)
+  return next
+}
+
 const ICONS = {
   inbox: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5h13L22 12v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6l3.5-7z"/></svg>,
   sent: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m22 2-7 20-4-9-9-4 20-7z"/><path d="M22 2 11 13"/></svg>,
@@ -1540,8 +1547,11 @@ const ICONS = {
   close: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>,
   copy: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>,
   check: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m20 6-11 11-5-5"/></svg>,
-  reply: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M9 17H6a4 4 0 0 1 0-8h12"/><path d="m14 5 4 4-4 4"/></svg>,
-  forward: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M15 17h3a4 4 0 0 0 0-8H6"/><path d="M10 5 6 9l4 4"/></svg>,
+  reply: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M9 17 4 12l5-5"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></svg>,
+  forward: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m15 17 5-5-5-5"/><path d="M4 18v-2a4 4 0 0 1 4-4h12"/></svg>,
+  collapseAll: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m7 20 5-5 5 5"/><path d="m7 4 5 5 5-5"/></svg>,
+  expandAll: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/></svg>,
+  forwardAll: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m17 17 5-5-5-5"/><path d="m12 17 5-5-5-5"/><path d="M2 18v-2a4 4 0 0 1 4-4h11"/></svg>,
   back: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m15 18-6-6 6-6"/></svg>,
   attach: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m21.4 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>,
   replyAll: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m7 17-5-5 5-5"/><path d="m12 17-5-5 5-5"/><path d="M22 18v-2a4 4 0 0 0-4-4H7"/></svg>,
@@ -1831,6 +1841,7 @@ export default function DevMailPage() {
   const [searchPick, setSearchPick] = useState(-1)
   const [threadExpanded, setThreadExpanded] = useState<Set<string>>(new Set())
   const [threadEverOpen, setThreadEverOpen] = useState<Set<string>>(new Set())
+  const [threadCollapsedAll, setThreadCollapsedAll] = useState(false)
   const [quoteOpen, setQuoteOpen] = useState<Set<string>>(new Set())
   const [msgDetails, setMsgDetails] = useState<Set<string>>(new Set())
   const [linkVerdicts, setLinkVerdicts] = useState<Record<string, { verdict: LinkVerdict; reasons: string[] }>>({})
@@ -4420,6 +4431,7 @@ export default function DevMailPage() {
 
   useEffect(() => {
     setThreadExpanded(autoOpenId ? new Set([autoOpenId]) : new Set())
+    setThreadCollapsedAll(false)
   }, [autoOpenId])
 
   useEffect(() => {
@@ -5995,6 +6007,59 @@ export default function DevMailPage() {
       })
   }, [undo, now, loadSent, loadQueued, apiHeaders])
 
+  const sendQueuedNow = async (id: string) => {
+    if (undo?.id === id) setUndo(null)
+    setSentFlash('Sending…')
+    try {
+      const response = await fetch('/api/mail/scheduled', { method: 'POST', headers: apiHeaders(), body: JSON.stringify({ id, early: true }) })
+      const data = await response.json().catch(() => null)
+      setSentFlash(data?.ok ? 'Sent' : response.status === 404 ? 'Already sent or cancelled' : 'Could not send now. It goes out when the countdown ends')
+    } catch {
+      setSentFlash('Could not send now. It goes out when the countdown ends')
+    } finally {
+      window.setTimeout(() => setSentFlash(''), 2500)
+      loadSent()
+      loadQueued()
+    }
+  }
+
+  const renderSendNow = (id: string, label: React.ReactNode, className: string, asSpan = false) => {
+    const props = {
+      className: `${className} ${styles.sendNowSwap}`,
+      title: 'Send now',
+      'aria-label': 'Send now',
+      onClick: (event: React.MouseEvent) => {
+        event.stopPropagation()
+        void sendQueuedNow(id)
+      },
+    }
+    const inner = (
+      <>
+        <span className={styles.sendNowIdle}>{label}</span>
+        <span className={styles.sendNowHover}>Send now</span>
+      </>
+    )
+    return asSpan ? (
+      <span
+        role="button"
+        tabIndex={0}
+        {...props}
+        onKeyDown={event => {
+          if (event.key !== 'Enter' && event.key !== ' ') return
+          event.preventDefault()
+          event.stopPropagation()
+          void sendQueuedNow(id)
+        }}
+      >
+        {inner}
+      </span>
+    ) : (
+      <button type="button" {...props}>
+        {inner}
+      </button>
+    )
+  }
+
   const undoQueuedSend = async (id: string) => {
     if (undo?.id === id) return undoSend()
     try {
@@ -6391,19 +6456,19 @@ export default function DevMailPage() {
     }
   }
 
-  const forwardBody = (source: ForwardSource, headOnly: boolean): string => {
+  const forwardBody = (source: ForwardSource, headOnly: boolean, repeats: string[] = []): string => {
     if (source.html && source.html.trim()) {
-      return headOnly ? splitQuotedTail(source.html).head : source.html
+      return dropForwardedRepeats(headOnly ? splitQuotedTail(source.html).head : source.html, repeats)
     }
-    const text = headOnly ? splitQuotedText(source.text ?? '').head : source.text ?? ''
+    const text = dropForwardedRepeatsText(headOnly ? splitQuotedText(source.text ?? '').head : source.text ?? '', repeats)
     return `<div style="white-space:pre-wrap;font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.65;color:#030712;">${escapeHtml(text)}</div>`
   }
 
   // Carries the whole original mail (full HTML), not a stripped snippet.
-  const forwardQuote = (source: ForwardSource, history = '', headOnly = false): string => {
+  const forwardQuote = (source: ForwardSource, history = '', headOnly = false, repeats: string[] = []): string => {
     const cc = source.cc.length ? `<br>Cc: ${escapeHtml(source.cc.join(', '))}` : ''
     const header = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:13px;color:#5A5170;border-left:3px solid ${CLIENT_BRAND.accent};padding:4px 0 4px 12px;margin:0 0 16px;">---------- Forwarded message ----------<br>From: ${escapeHtml(quoteSender(source.from))}<br>Date: ${escapeHtml(quoteDate(source.date))}<br>Subject: ${escapeHtml(source.subject)}<br>To: ${escapeHtml(source.to.join(', '))}${cc}</div>`
-    return `${header}${forwardBody(source, headOnly)}${history}`
+    return `${header}${forwardBody(source, headOnly, repeats)}${history}`
   }
 
   // The messages before the forwarded one, folded the way a reply carries them, so the
@@ -6444,7 +6509,12 @@ export default function DevMailPage() {
     openCompose({
       intent: { kind: 'forward' },
       subject: forwardSubject(latest.subject, settings.subjectPrefixes),
-      quoteHtml: sources.map(source => forwardQuote(source, '', true)).join('<br>'),
+      quoteHtml: sources
+        .map(source => {
+          const others = sources.filter(other => other !== source).map(other => quoteDate(other.date))
+          return forwardQuote(source, '', true, others)
+        })
+        .join('<br>'),
       quoteImages: Object.assign({}, ...sources.map(entry => entry.images ?? {})),
       inReplyTo,
     })
@@ -7692,7 +7762,7 @@ export default function DevMailPage() {
     const isOpen = threadExpanded.has(message.id)
     const unreadCopies = messageCopies(message).filter(copy => !copy.read)
     if (!isOpen && unreadCopies.length) setInboundFlag(unreadCopies.map(copy => copy.id), { read: true })
-    setThreadExpanded(isOpen ? new Set() : new Set([message.id]))
+    setThreadExpanded(current => withoutOrOnly(current, message.id, isOpen))
   }
 
   /** Only some kinds open in the lightbox; a zip has nothing to show, so it only downloads. */
@@ -8078,7 +8148,33 @@ export default function DevMailPage() {
 
   // One message open at a time — opening another collapses the rest.
   const toggleExpanded = (id: string) => {
-    setThreadExpanded(prev => (prev.has(id) ? new Set() : new Set([id])))
+    setThreadExpanded(prev => withoutOrOnly(prev, id, prev.has(id)))
+  }
+
+  const messageOpen = (id: string) => (messagesAlwaysOpen && !threadCollapsedAll) || threadExpanded.has(id)
+
+  const renderCollapseAll = (items: ThreadItem[]) => {
+    const anyOpen = items.some(item => messageOpen(item.id))
+    const expandAll = () => {
+      const ids = items.map(item => item.id)
+      setThreadCollapsedAll(false)
+      setThreadEverOpen(current => new Set([...current, ...ids]))
+      setThreadExpanded(new Set(ids))
+      const unread = items.flatMap(item => (item.kind === 'inbound' ? messageCopies(item.inbound).filter(copy => !copy.read) : []))
+      if (unread.length) setInboundFlag(unread.map(copy => copy.id), { read: true })
+    }
+    const collapseAll = () => {
+      setThreadCollapsedAll(true)
+      setThreadExpanded(new Set())
+    }
+    return (
+      <div className={styles.threadTools}>
+        <button type="button" className={styles.orderToggle} onClick={anyOpen ? collapseAll : expandAll}>
+          {anyOpen ? ICONS.collapseAll : ICONS.expandAll}
+          {anyOpen ? 'Collapse all' : 'Expand all'}
+        </button>
+      </div>
+    )
   }
 
   const renderSentBody = (sent: SentEmail) => {
@@ -8320,7 +8416,7 @@ export default function DevMailPage() {
     const more: MenuAction[] = [
       ...compact,
       ...(items.length > 1
-        ? [{ key: 'forward-all', label: 'Forward all', icon: ICONS.forward, onSelect: () => void forwardWholeThread(items) }]
+        ? [{ key: 'forward-all', label: 'Forward all', icon: ICONS.forwardAll, onSelect: () => void forwardWholeThread(items) }]
         : []),
       { key: 'print', label: 'Print', icon: ICONS.print, onSelect: () => void printThreadItem(item) },
       { key: 'eml', label: 'Download .eml', icon: ICONS.download, onSelect: () => void downloadThreadItem(item) },
@@ -8371,9 +8467,11 @@ export default function DevMailPage() {
             </span>
             <span className={styles.threadMsgSnippet}>{sent.preview || sent.subject}</span>
           </span>
-          <span className={styles.threadPendingChip}>
-            {sendsAt > now ? `Sending in ${formatCountdown(sendsAt - now)}` : 'Sending…'}
-          </span>
+          {sendsAt > now ? (
+            renderSendNow(sent.id, `Sending in ${formatCountdown(sendsAt - now)}`, styles.threadPendingChip)
+          ) : (
+            <span className={styles.threadPendingChip}>Sending…</span>
+          )}
           <button type="button" className={styles.toastUndo} onClick={() => void undoQueuedSend(sent.id)}>
             Undo
           </button>
@@ -8411,7 +8509,7 @@ export default function DevMailPage() {
         return next
       })
     const hasAttach = mine ? (detail?.attachments?.length ?? 0) > 0 : inboundFileList(item.inbound).length > 0
-    const folds = !messagesAlwaysOpen || layout === 'bubbles'
+    const folds = !messagesAlwaysOpen || threadCollapsedAll || layout === 'bubbles'
     const shellClass =
       layout === 'bubbles'
         ? `${styles.bubble} ${mine ? styles.bubbleOut : styles.bubbleIn} ${open ? styles.bubbleOpen : ''}`
@@ -8705,7 +8803,7 @@ export default function DevMailPage() {
             </button>
             {isThread && (
               <button className={styles.actionBtn} onClick={() => void forwardWholeThread(unified)}>
-                {ICONS.forward} Forward all
+                {ICONS.forwardAll} Forward all
               </button>
             )}
             <span className={styles.actionSpacer} />
@@ -8897,10 +8995,11 @@ export default function DevMailPage() {
           )}
           {isThread || pendingHere.length > 0 || readerLayout === 'bubbles' ? (
             <div className={readerLayout === 'bubbles' ? styles.bubbles : styles.thread}>
+              {isThread && readerLayout === 'list' && renderCollapseAll(unified)}
               {/* Bubbles stay chronological — a chat reads oldest to newest. */}
               {!(readerLayout === 'bubbles' || threadOrder === 'oldest') && pendingHere.map(renderPendingSend)}
               {(readerLayout === 'bubbles' || threadOrder === 'oldest' ? unified : [...unified].reverse()).map(item =>
-                renderThreadMessage(item, messagesAlwaysOpen || threadExpanded.has(item.id), readerLayout, unified),
+                renderThreadMessage(item, messageOpen(item.id), readerLayout, unified),
               )}
               {(readerLayout === 'bubbles' || threadOrder === 'oldest') && pendingHere.map(renderPendingSend)}
             </div>
@@ -9240,7 +9339,7 @@ export default function DevMailPage() {
                 </button>
                 {sentIsThread && (
                   <button className={styles.actionBtn} onClick={() => void forwardWholeThread(conversation)}>
-                    {ICONS.forward} Forward all
+                    {ICONS.forwardAll} Forward all
                   </button>
                 )}
                 <span className={styles.actionSpacer} />
@@ -9468,9 +9567,10 @@ export default function DevMailPage() {
           })()}
           {sentIsThread || sentPending.length > 0 ? (
             <div className={readerLayout === 'bubbles' ? styles.bubbles : styles.thread}>
+              {sentIsThread && readerLayout === 'list' && renderCollapseAll(conversation)}
               {!(readerLayout === 'bubbles' || threadOrder === 'oldest') && sentPending.map(renderPendingSend)}
               {(readerLayout === 'bubbles' || threadOrder === 'oldest' ? conversation : [...conversation].reverse()).map(item =>
-                renderThreadMessage(item, messagesAlwaysOpen || threadExpanded.has(item.id), readerLayout, conversation),
+                renderThreadMessage(item, messageOpen(item.id), readerLayout, conversation),
               )}
               {(readerLayout === 'bubbles' || threadOrder === 'oldest') && sentPending.map(renderPendingSend)}
             </div>
@@ -10837,9 +10937,8 @@ export default function DevMailPage() {
                       })}
                     </span>
                   )}
-                  {item.chip && (
-                    <span
-                      className={`${styles.chip} ${
+                  {item.chip && (() => {
+                    const chipClass = `${styles.chip} ${
                         item.chip === 'scheduled' || item.chip === 'sending'
                           ? styles.chipScheduled
                           : item.chip === 'delivered' || item.chip.startsWith('opened') || item.chip.startsWith('clicked')
@@ -10851,13 +10950,11 @@ export default function DevMailPage() {
                                 : item.chip === 'automated'
                                   ? styles.chipAuto
                                   : ''
-                      }`}
-                    >
-                      {item.chip === 'sending' && 'sendsAt' in item && item.sendsAt && item.sendsAt > now
-                        ? `sending in ${formatCountdown(item.sendsAt - now)}`
-                        : item.chip}
-                    </span>
-                  )}
+                      }`
+                    return item.chip === 'sending' && 'sendsAt' in item && item.sendsAt && item.sendsAt > now
+                      ? renderSendNow(item.id, `sending in ${formatCountdown(item.sendsAt - now)}`, chipClass, true)
+                      : <span className={chipClass}>{item.chip}</span>
+                  })()}
                   {item.chip === 'sending' && (
                     <span
                       role="button"
@@ -12497,9 +12594,7 @@ export default function DevMailPage() {
       {undo && (
         <div className={styles.sendingCard} role="status">
           <div className={styles.sendingHead}>
-            <span>
-              Sending <span className={styles.toastCount}>{formatCountdown(undo.sendAt - now)}</span>
-            </span>
+            {renderSendNow(undo.id, <>Sending <span className={styles.toastCount}>{formatCountdown(undo.sendAt - now)}</span></>, styles.sendingCountdown)}
             <button className={styles.toastUndo} onClick={undoSend} type="button">
               Undo
             </button>

@@ -66,10 +66,10 @@ export async function POST(req: Request) {
   const guard = await mailAuthGuard(req)
   if (guard) return guard
   const account = await resolveAccount(req)
-  const body = (await req.json().catch(() => null)) as { id?: string } | null
+  const body = (await req.json().catch(() => null)) as { id?: string; early?: boolean } | null
   const id = body?.id ?? ''
   if (!id) return NextResponse.json({ ok: false, error: 'id is required' }, { status: 400 })
-  const outcome = await dispatchNow(id, inboxScope(account))
+  const outcome = await dispatchNow(id, inboxScope(account), { early: body?.early === true })
   if (outcome === 'sent' || outcome === 'already-sent') return NextResponse.json({ ok: true, outcome })
   const status = outcome === 'missing' ? 404 : outcome === 'not-due' ? 409 : 502
   return NextResponse.json({ ok: false, outcome }, { status })

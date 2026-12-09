@@ -221,7 +221,7 @@ const EARLY_TOLERANCE_MS = 30_000
  * minute cron, is what makes "Sent" true when the page says it. Already sent counts as
  * sent: the cron may have got there first.
  */
-export async function dispatchNow(id: string, owner: string | null): Promise<'sent' | 'already-sent' | 'not-due' | 'failed' | 'missing'> {
+export async function dispatchNow(id: string, owner: string | null, options: { early?: boolean } = {}): Promise<'sent' | 'already-sent' | 'not-due' | 'failed' | 'missing'> {
   await ensureMailSchema()
   const rows = owner === null
     ? await db()`SELECT id, payload, attempts, status, send_after FROM mail_scheduled WHERE id = ${id}`
@@ -232,7 +232,7 @@ export async function dispatchNow(id: string, owner: string | null): Promise<'se
   if (!row) return 'missing'
   if (row.status === 'sent' || row.status === 'sending') return 'already-sent'
   if (row.status !== 'pending') return 'failed'
-  if (Date.parse(String(row.send_after)) > Date.now() + EARLY_TOLERANCE_MS) return 'not-due'
+  if (!options.early && Date.parse(String(row.send_after)) > Date.now() + EARLY_TOLERANCE_MS) return 'not-due'
   const outcome = await dispatchRow(row)
   return outcome === 'skipped' ? 'already-sent' : outcome
 }

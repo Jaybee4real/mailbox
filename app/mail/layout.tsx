@@ -4,6 +4,7 @@ import type { Metadata } from 'next'
 import type { ReactNode } from 'react'
 import { ConfirmProvider } from './ConfirmDialog'
 import StatusBar from './StatusBar'
+import FastTooltips from './FastTooltips'
 
 export const metadata: Metadata = {
   title: `${BRAND.name} Mail`,
@@ -18,6 +19,7 @@ export default function MailLayout({ children }: { children: ReactNode }) {
       <ConfirmProvider>
         <StatusBar />
         {children}
+        <FastTooltips />
       </ConfirmProvider>
     </>
   )

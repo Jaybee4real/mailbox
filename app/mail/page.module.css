@@ -3920,6 +3920,21 @@
   transition: color var(--dur-fast) var(--nc-ease-out), border-color var(--dur-fast) var(--nc-ease-out), background-color var(--dur-fast) var(--nc-ease-out);
 }
 .orderToggle:hover { color: var(--nc-fg-1); border-color: var(--nc-line-2); background: var(--nc-ink-3); }
+.threadTools {
+  display: flex;
+  justify-content: flex-end;
+  flex: 0 0 auto;
+  margin-bottom: -4px;
+}
+.threadTools .orderToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.threadTools .orderToggle svg {
+  width: 12px;
+  height: 12px;
+}
 .threadChevron {
   display: inline-flex;
   flex-shrink: 0;
@@ -4451,6 +4466,35 @@
   font: 600 13px/1.25 var(--nc-font-sans);
 }
 .sendingHead .toastCount { min-width: 0; }
+.sendingCountdown {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.sendNowSwap {
+  display: inline-grid;
+  cursor: pointer;
+  border-radius: 6px;
+  transition: color var(--dur-fast) var(--nc-ease-out);
+}
+.sendNowSwap > span { grid-area: 1 / 1; }
+.sendNowHover {
+  visibility: hidden;
+  color: var(--nc-accent-fg-2);
+  font-weight: 600;
+  text-align: center;
+}
+.sendNowSwap:hover .sendNowIdle,
+.sendNowSwap:focus-visible .sendNowIdle { visibility: hidden; }
+.sendNowSwap:hover .sendNowHover,
+.sendNowSwap:focus-visible .sendNowHover { visibility: visible; }
+button.threadPendingChip {
+  padding: 0;
+  border: none;
+  background: transparent;
+}
 .sendingHead .toastUndo { padding: 2px 4px; font-size: 13px; }
 .sendingPreview {
   font: 400 11px/1.3 var(--nc-font-mono);
@@ -9485,4 +9529,25 @@
   color: var(--nc-fg-1);
   text-align: center;
   white-space: nowrap;
+}
+
+.fastTip {
+  position: fixed;
+  left: -9999px;
+  top: -9999px;
+  z-index: 3000;
+  max-width: 280px;
+  padding: 5px 9px;
+  border-radius: 6px;
+  background: var(--nc-fg-1);
+  color: var(--nc-ink-0);
+  font: 500 12px/1.35 var(--nc-font-sans);
+  box-shadow: 0 6px 18px -6px rgba(0, 0, 0, .45);
+  pointer-events: none;
+  white-space: pre-line;
+  animation: ncTipFade .12s var(--nc-ease-out) both;
+}
+@keyframes ncTipFade { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .fastTip { animation: none; }
 }
