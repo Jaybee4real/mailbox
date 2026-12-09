@@ -18,7 +18,6 @@ import { inlineEmailStyles, htmlToPlainText, dropUnreachableImages, keepBlankLin
 import { adaptiveEmail, designedForLight, designsForDark, nestsAdaptive, pinColorScheme } from '@/lib/color-scheme'
 import { BUILTIN_FONTS, DEFAULT_LINE_SPACING, EMPTY_FONT, FONT_SIZES, LINE_SPACINGS, fontFaceCss, fontStack, lineSpacingOf, type BaseFont, type CustomFont, paragraphGap } from '@/lib/fonts'
 import MailSelect, { GLYPH } from './MailSelect'
-import { handleComposeTab } from './tabKey'
 import { fittedScale } from './scale'
 import { writingSettingsFrom, type WritingSettings } from './writing/settings'
 import { sendIssues, type SendIssue } from './writing/checks'
@@ -514,7 +513,6 @@ type MailSettings = {
   replyAllDefault: boolean
   subjectPrefixes?: boolean
   keyboardShortcuts?: boolean
-  replyStyle: 'panel' | 'mini'
   /** Whether a message in a conversation folds away, or stays open so the thread reads straight through. */
   threadMessages?: 'collapsible' | 'open'
   ticker?: TickerSettings
@@ -551,7 +549,6 @@ const DEFAULT_SETTINGS: MailSettings = {
   uiScale: 100,
   mobile: '',
   replyAllDefault: false,
-  replyStyle: 'panel',
   fonts: [],
   defaultFont: EMPTY_FONT,
 }
@@ -1115,110 +1112,6 @@ const fitFrame = (frame: HTMLIFrameElement) => {
     const paper = doc.querySelector('.nc-paper')
     if (view && paper && 'ResizeObserver' in view) new view.ResizeObserver(refit).observe(paper)
   } catch {}
-}
-
-/**
- * Convert pasted rich text into the markdown dialect the composer understands, so
- * formatting from Docs/Word/web pages survives a paste into a plain textarea.
- * Emits only what markdownToHtml supports: ##/###, -, >, ---, **bold**, *italic*, links.
- */
-function htmlToMarkdown(html: string): string {
-  const doc = new DOMParser().parseFromString(html, 'text/html')
-  doc.querySelectorAll('style, script, head, meta, title').forEach(node => node.remove())
-
-  const inline = (node: Node): string => {
-    if (node.nodeType === Node.TEXT_NODE) return (node.textContent ?? '').replace(/\s+/g, ' ')
-    if (node.nodeType !== Node.ELEMENT_NODE) return ''
-    const element = node as HTMLElement
-    const tag = element.tagName.toLowerCase()
-    if (tag === 'img') {
-      const src = element.getAttribute('src') ?? ''
-      const alt = (element.getAttribute('alt') ?? '').replace(/[[\]]/g, '')
-      const width = Number(element.getAttribute('width') ?? 0)
-      const height = Number(element.getAttribute('height') ?? 0)
-      // cid: parts only resolve inside their original message, and 1x1s are trackers.
-      if (!src || src.startsWith('cid:') || (width === 1 && height === 1)) return ''
-      return `![${alt}](${src})`
-    }
-    const inner = Array.from(element.childNodes).map(inline).join('')
-    const weight = element.style?.fontWeight
-    const bold = tag === 'strong' || tag === 'b' || weight === 'bold' || Number(weight) >= 600
-    const italic = tag === 'em' || tag === 'i' || element.style?.fontStyle === 'italic'
-    if (!inner.trim()) return tag === 'br' ? '\n' : ''
-    if (tag === 'a') {
-      const href = element.getAttribute('href') ?? ''
-      return href && !href.startsWith('#') ? `[${inner.trim()}](${href})` : inner
-    }
-    if (bold) return `**${inner.trim()}**`
-    if (italic) return `*${inner.trim()}*`
-    return inner
-  }
-
-  const blocks: string[] = []
-  const walk = (node: Node, quoted = false) => {
-    if (node.nodeType === Node.TEXT_NODE) {
-      const text = (node.textContent ?? '').replace(/\s+/g, ' ').trim()
-      if (text) blocks.push(quoted ? `> ${text}` : text)
-      return
-    }
-    if (node.nodeType !== Node.ELEMENT_NODE) return
-    const element = node as HTMLElement
-    const tag = element.tagName.toLowerCase()
-    const children = Array.from(element.childNodes)
-    const flat = () => inline(element).replace(/\s+/g, ' ').trim()
-
-    if (tag === 'br') return
-    if (tag === 'hr') return void blocks.push('---')
-    if (/^h[1-6]$/.test(tag)) {
-      // Headings render bold already — editors wrap them in bold spans, so drop the markers.
-      const text = flat().replace(/\*\*/g, '')
-      if (text) blocks.push(`${tag === 'h1' || tag === 'h2' ? '##' : '###'} ${text}`)
-      return
-    }
-    if (tag === 'li') {
-      const text = flat()
-      if (text) blocks.push(`- ${text}`)
-      return
-    }
-    if (tag === 'blockquote') {
-      children.forEach(child => walk(child, true))
-      return
-    }
-    if (tag === 'ul' || tag === 'ol' || tag === 'table' || tag === 'tbody' || tag === 'tr') {
-      children.forEach(child => walk(child, quoted))
-      return
-    }
-    // A block that holds only inline content becomes one paragraph; otherwise recurse.
-    const hasBlockChild = children.some(
-      child => child.nodeType === Node.ELEMENT_NODE && /^(p|div|h[1-6]|ul|ol|li|blockquote|table|tr|td|hr|section|article)$/i.test((child as HTMLElement).tagName),
-    )
-    if (hasBlockChild) {
-      children.forEach(child => walk(child, quoted))
-      return
-    }
-    const text = inline(element).replace(/[ \t]+/g, ' ').trim()
-    if (text) blocks.push(quoted ? `> ${text}` : text)
-  }
-
-  Array.from(doc.body.childNodes).forEach(node => walk(node))
-  // Consecutive list items and quote lines must stay adjacent — a blank line between them
-  // closes the list/quote in markdownToHtml and would split one list into several.
-  const joined = blocks.reduce((text, block, index) => {
-    if (!index) return block
-    const previous = blocks[index - 1]
-    const sameRun =
-      (block.startsWith('- ') && previous.startsWith('- ')) || (block.startsWith('> ') && previous.startsWith('> '))
-    return `${text}${sameRun ? '\n' : '\n\n'}${block}`
-  }, '')
-  return joined.replace(/\n{3,}/g, '\n\n').trim()
-}
-
-/** Rich clipboard payloads only — plain text should paste normally. */
-function pastedMarkdown(event: React.ClipboardEvent): string | null {
-  const html = event.clipboardData?.getData('text/html')
-  if (!html || !/<(a|b|strong|i|em|h[1-6]|ul|ol|li|blockquote|hr|table|img)\b/i.test(html)) return null
-  const markdown = htmlToMarkdown(html)
-  return markdown || null
 }
 
 // Reading our own sent mail must not register as the recipient opening it, so the
@@ -2121,7 +2014,6 @@ export default function DevMailPage() {
   const [replyCc, setReplyCc] = useState<string[]>([])
   const [replyInline, setReplyInline] = useState<InlinePart[]>([])
   const [replyBcc, setReplyBcc] = useState<string[]>([])
-  const [replyRecipsOpen, setReplyRecipsOpen] = useState(false)
   // Once the recipients have been touched they are the writer's, including when emptied.
   const [replyRecipsEdited, setReplyRecipsEdited] = useState(false)
   const [replyBar, setReplyBar] = useState<null | 'reply' | 'all' | 'forward'>(null)
@@ -2154,7 +2046,6 @@ export default function DevMailPage() {
     setReplyToList([])
     setReplyCc([])
     setReplyBcc([])
-    setReplyRecipsOpen(false)
     setReplyRecipsEdited(false)
     setReplyInline([])
     setReplyBar(null)
@@ -3747,12 +3638,12 @@ export default function DevMailPage() {
       .then(response => response.json())
       .then(data => {
         if (data.ok && data.settings) {
-          const stored = data.settings as MailSettings & { density?: string; replyStyle?: string; ticker?: unknown; threadMessages?: string }
+          const stored = data.settings as MailSettings & { density?: string; ticker?: unknown; threadMessages?: string }
           // Only the roomy setting is named; anything else — unset, or the retired
           // "comfortable" — is the default. Treating every unrecognised value as roomy put
           // six of the seven mailboxes into a reduced reader none of them had asked for.
           const density: MailSettings['density'] = stored.density === 'relaxed' ? 'relaxed' : 'compact'
-          setMailSettings(current => ({ ...current, ...data.settings, density, replyStyle: stored.replyStyle === 'mini' ? 'mini' : 'panel', ticker: tickerSettingsFrom(stored.ticker), threadMessages: stored.threadMessages === 'open' ? 'open' : 'collapsible', writing: writingSettingsFrom(stored.writing) }))
+          setMailSettings(current => ({ ...current, ...data.settings, density, ticker: tickerSettingsFrom(stored.ticker), threadMessages: stored.threadMessages === 'open' ? 'open' : 'collapsible', writing: writingSettingsFrom(stored.writing) }))
           const prefs = (data.settings as MailSettings).prefs
           if (prefs?.theme) { setThemePref(prefs.theme); localStorage.setItem(LS_THEME_KEY, prefs.theme) }
           if (prefs?.accent && hexToHsl(prefs.accent)) { setAccent(prefs.accent); localStorage.setItem(LS_ACCENT_KEY, prefs.accent) }
@@ -5604,9 +5495,6 @@ export default function DevMailPage() {
   // Arm the drop hint as soon as files enter the window, so the target is visible before
   // the cursor gets there. Depth-counted: dragleave also fires moving between children.
   useEffect(() => {
-    // Armed wherever a message is being written, not only in the full composer: the
-    // reply tray is where most replies are written, and a file dragged onto it was
-    // simply opened by the browser.
     if (!composeOpen && !selectedId) {
       dragDepth.current = 0
       setDragState('idle')
@@ -6299,37 +6187,6 @@ export default function DevMailPage() {
     }
   }
 
-  // Fill the fields with everyone the reply is already going to, so opening the panel shows
-  // what will happen rather than an empty box.
-  const toggleReplyRecips = (entry: InboundEmail) => {
-    setReplyRecipsOpen(open => {
-      if (!open && !replyToList.length && replyBar !== 'forward') {
-        const senders = defaultReplyRecipients(entry)
-        const { to, cc } = settings.replyAllDefault ? replyAllRecipients(entry) : { to: [], cc: [] }
-        setReplyToList(to.length ? to : senders)
-        if (cc.length) setReplyCc(cc)
-      }
-      return !open
-    })
-  }
-
-  // Insert a markdown snippet at the reply cursor (mirrors the composer's insertAtCursor).
-  const insertReply = (snippet: string) => {
-    setReplyMode('write')
-    setReplyHtmlDirty(false)
-    const field = quickReplyRef.current
-    if (!field) {
-      setQuickReply(value => value + snippet)
-      return
-    }
-    const start = field.selectionStart
-    const end = field.selectionEnd
-    setQuickReply(value => value.slice(0, start) + snippet + value.slice(end))
-    requestAnimationFrame(() => {
-      field.focus()
-      field.setSelectionRange(start + snippet.length, start + snippet.length)
-    })
-  }
 
 
 
@@ -6406,7 +6263,6 @@ export default function DevMailPage() {
       setReplyToList([])
       setReplyCc([])
       setReplyBcc([])
-      setReplyRecipsOpen(false)
       setSentFlash('Sent')
       window.setTimeout(() => setSentFlash(''), 2500)
       window.setTimeout(loadSent, 1200)
@@ -6473,7 +6329,6 @@ export default function DevMailPage() {
     setReplyToList([])
     setReplyCc([])
     setReplyBcc([])
-    setReplyRecipsOpen(false)
     setReplyRecipsEdited(false)
     setReplyInline([])
   }
@@ -6749,7 +6604,6 @@ export default function DevMailPage() {
 
   const openReplyBar = (entry: InboundEmail, kind: 'reply' | 'all' | 'forward') => {
     setReplyBar(kind)
-    setReplyRecipsOpen(kind === 'forward')
     if (kind === 'all') {
       const { to, cc } = replyAllRecipients(entry)
       setReplyToList(to)
@@ -6770,7 +6624,6 @@ export default function DevMailPage() {
       else phoneEditorRef.current?.commands.focus('end')
       return
     }
-    if (settings.replyStyle === 'mini' && !composeOpen) return openReplyBar(entry, kind)
     if (kind === 'reply') replyTo(entry)
     else if (kind === 'all') replyAllTo(entry)
     else forwardInbound(quickReplyTarget(entry))
@@ -7948,17 +7801,6 @@ export default function DevMailPage() {
   const toggleAttachPreview = (uid?: string) =>
     setAttachExpanded(current => (current === uid ? null : uid ?? null))
 
-  /** Files off the clipboard attach exactly as dropped ones do. Returns whether any were taken. */
-  const pasteAttachments = (event: React.ClipboardEvent): boolean => {
-    const files = Array.from(event.clipboardData?.files ?? []).filter(file => file.size > 0)
-    if (!files.length) return false
-    event.preventDefault()
-    const carrier = new DataTransfer()
-    files.forEach(file => carrier.items.add(file))
-    void onPickFiles(carrier.files)
-    return true
-  }
-
   const copyAttachment = async (attachment: Attachment) => {
     const file = attachment.file
     if (!file) return
@@ -8861,6 +8703,11 @@ export default function DevMailPage() {
             <button className={styles.actionBtn} onClick={() => startReply(inbound, 'forward')}>
               {ICONS.forward} Forward
             </button>
+            {isThread && (
+              <button className={styles.actionBtn} onClick={() => void forwardWholeThread(unified)}>
+                {ICONS.forward} Forward all
+              </button>
+            )}
             <span className={styles.actionSpacer} />
             <span className={styles.labelWrap} ref={labelWrapRef}>
               <button
@@ -8982,9 +8829,6 @@ export default function DevMailPage() {
               label="More actions for this conversation"
               buttonClassName={styles.iconBtn}
               actions={[
-                ...(isThread
-                  ? [{ key: 'forward-all', label: 'Forward all', icon: ICONS.forward, onSelect: () => void forwardWholeThread(unified) }]
-                  : []),
                 {
                   key: 'print',
                   label: 'Print',
@@ -9251,286 +9095,7 @@ export default function DevMailPage() {
                 </div>
               )
             }
-            if (composeOpen || (!replyBar && !quickReply.trim() && !replyHtmlDirty)) return null
-            const replyDraft = buildReplyDraft(inbound)
-            const replyEffHtml = buildEmailHtml(replyDraft, signatureHtml, fontCss, defaultFont)
-            const replyEffText = buildEmailText(replyDraft, signatureText)
-            const replyRaw = [
-              `To: ${replyDraft.to.join(', ') || '—'}`,
-              `Subject: ${replyDraft.subject}`,
-              replyDraft.inReplyTo ? `In-Reply-To: <${replyDraft.inReplyTo.replace(/[<>]/g, '')}>` : null,
-              'MIME-Version: 1.0',
-              'Content-Type: text/html; charset=utf-8',
-              '',
-              replyEffHtml,
-            ].filter(line => line !== null).join('\n')
-            const hasBody = Boolean(quickReply.trim() || (replyHtmlDirty && replyHtml.trim()))
-            const canSend = (hasBody || replyBar === 'forward') && (replyBar !== 'forward' || replyDraft.to.length > 0) && !quickSending
-            const replySender = choosesSender ? replySenderFor(inbound) : ''
-            const recipSummary = [
-              replySender ? `From ${replySender}` : null,
-              `To ${replyDraft.to.join(', ') || '—'}`,
-              replyDraft.cc.length ? `Cc ${replyDraft.cc.length}` : null,
-              replyDraft.bcc.length ? `Bcc ${replyDraft.bcc.length}` : null,
-            ].filter(Boolean).join('  ·  ')
-            return (
-            <div
-              className={`${styles.quickReplyBar} ${dragState !== 'idle' ? styles.quickReplyBarArmed : ''} ${dragState === 'over' ? styles.quickReplyBarOver : ''}`}
-              onDragEnter={event => {
-                if (Array.from(event.dataTransfer.types).includes('Files')) setDragState('over')
-              }}
-              onDragOver={event => {
-                if (!Array.from(event.dataTransfer.types).includes('Files')) return
-                event.preventDefault()
-                event.dataTransfer.dropEffect = 'copy'
-                setDragState('over')
-              }}
-              onDragLeave={event => {
-                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
-                  setDragState(dragDepth.current > 0 ? 'armed' : 'idle')
-                }
-              }}
-              onDrop={event => {
-                if (!Array.from(event.dataTransfer.types).includes('Files')) return
-                event.preventDefault()
-                event.stopPropagation()
-                dragDepth.current = 0
-                setDragState('idle')
-                void onPickFiles(event.dataTransfer.files)
-              }}
-            >
-              {dragState !== 'idle' && (
-                <div className={`${styles.dropVeil} ${dragState === 'over' ? styles.dropVeilOver : ''}`}>
-                  <div className={styles.dropVeilInner}>
-                    {ICONS.attach}
-                    <strong>{dragState === 'over' ? 'Release to attach' : 'Drop files to attach'}</strong>
-                    <span>They go out with this reply</span>
-                  </div>
-                </div>
-              )}
-              <div className={styles.replyRecips}>
-                <div className={`${styles.replyRecipsHead} ${replyRecipsOpen ? styles.replyRecipsHeadOpen : ''}`}>
-                  <button
-                    type="button"
-                    className={styles.replyRecipsToggle}
-                    onClick={() => toggleReplyRecips(inbound)}
-                    title="Recipients — Cc, Bcc"
-                  >
-                    <span className={styles.replyRecipsChevron}>{ICONS.chevron}</span>
-                    <Ticker className={styles.replyRecipsSummary} enabled={tickerOn('replyRecipients')}>{recipSummary}</Ticker>
-                  </button>
-                </div>
-                {replyRecipsOpen && (
-                  <div className={styles.replyRecipsFields}>
-                    {replyFromRow(inbound)}
-                    <div className={styles.replyRecipRow}>
-                      <span className={styles.replyRecipLabel}>To</span>
-                      <ChipField chips={replyToList} onChange={next => { setReplyRecipsEdited(true); setReplyToList(next) }} placeholder="someone@example.com" suggest={suggestContacts} blocked={blockedMap} />
-                    </div>
-                    <div className={styles.replyRecipRow}>
-                      <span className={styles.replyRecipLabel}>Cc</span>
-                      <ChipField chips={replyCc} onChange={next => { setReplyRecipsEdited(true); setReplyCc(next) }} placeholder="cc@example.com" suggest={suggestContacts} blocked={blockedMap} />
-                    </div>
-                    <div className={styles.replyRecipRow}>
-                      <span className={styles.replyRecipLabel}>Bcc</span>
-                      <ChipField chips={replyBcc} onChange={next => { setReplyRecipsEdited(true); setReplyBcc(next) }} placeholder="bcc@example.com" suggest={suggestContacts} blocked={blockedMap} />
-                    </div>
-                  </div>
-                )}
-                <BlockedNote
-                  recipients={[...replyToList, ...replyCc, ...replyBcc]}
-                  blocked={blockedMap}
-                  onRemove={address => {
-                    const keep = (chip: string) => parseAddress(chip).toLowerCase() !== address
-                    setReplyRecipsEdited(true)
-                    setReplyToList(list => list.filter(keep))
-                    setReplyCc(list => list.filter(keep))
-                    setReplyBcc(list => list.filter(keep))
-                  }}
-                />
-              </div>
-              <div className={styles.replyToolbar}>
-                <button className={styles.toolBtn} onClick={() => insertReply('**bold**')} title="Bold" type="button">B</button>
-                <button className={styles.toolBtn} onClick={() => insertReply('*italic*')} title="Italic" type="button"><em>I</em></button>
-                <button className={styles.toolBtn} onClick={() => insertReply('\n## Heading\n')} title="Heading" type="button">H2</button>
-                <button className={styles.toolBtn} onClick={() => insertReply('\n- item one\n- item two\n')} title="List" type="button">••</button>
-                <button className={styles.toolBtn} onClick={() => insertReply('[link text](https://)')} title="Link" type="button">↗</button>
-                <button className={styles.toolBtn} onClick={() => insertReply('\n![alt text](https://)\n')} title="Image" type="button">IMG</button>
-                <button className={styles.toolBtn} onClick={() => insertReply(`\n[button:Call to action](${CLIENT_BRAND.websiteUrl})\n`)} title="CTA button" type="button">BTN</button>
-                <button className={styles.toolBtn} onClick={() => insertReply('\n---\n')} title="Divider" type="button">—</button>
-                <span className={styles.toolDivider} />
-                <button
-                  className={`${styles.toolBtn} ${replySig ? styles.toolToggleOn : ''}`}
-                  onClick={() => { setReplySig(value => !value); setReplyHtmlDirty(false) }}
-                  title="Signature"
-                  type="button"
-                >
-                  Sig
-                </button>
-                <div className={styles.modeTabs}>
-                  {(([
-                    ['write', 'Write'],
-                    ['preview', 'Preview'],
-                    ['plain', 'Plain text'],
-                    ['html', 'HTML'],
-                    ['raw', 'Raw'],
-                  ] as [ReplyMode, string][]).filter(([mode]) => !plainSpoken || mode === 'write' || mode === 'preview')).map(([mode, label]) => (
-                    <button
-                      key={mode}
-                      type="button"
-                      className={`${styles.modeTab} ${replyMode === mode ? styles.modeTabActive : ''}`}
-                      onClick={() => {
-                        if (mode === 'html' && !replyHtmlDirty) setReplyHtml(buildEmailHtml(buildReplyDraft(inbound), signatureHtml, fontCss, defaultFont))
-                        setReplyMode(mode)
-                      }}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              {replyError && renderSendError(replyFailure, () => setReplyError(''), styles.replyError)}
-              {/* The tray and the composer share one attachment list, and both are mounted at
-                  once — showing the chips in both made a single file look like two. The
-                  composer owns them while it is open. */}
-              {!composeOpen && attachments.length > 0 && (
-                <>
-                  <div className={styles.replyAttachRow}>
-                    {attachments.map((attachment, index) => renderAttachChip(attachment, index, false))}
-                  </div>
-                </>
-              )}
-              <div className={styles.replyInputRow}>
-                <button
-                  className={styles.quickReplyIcon}
-                  title="More — Cc, Bcc, schedule"
-                  onClick={() => openReplySettings(inbound)}
-                >
-                  {ICONS.sliders}
-                </button>
-                {/* Attaching from here rather than only after switching to the full
-                    composer: a reply with a document is the ordinary case, not an
-                    advanced one. */}
-                <button
-                  className={styles.quickReplyIcon}
-                  title="Attach a file"
-                  aria-label="Attach a file"
-                  onClick={() => replyFileRef.current?.click()}
-                >
-                  {ICONS.attach}
-                </button>
-                <input
-                  ref={replyFileRef}
-                  type="file"
-                  multiple
-                  hidden
-                  onChange={event => {
-                    void onPickFiles(event.target.files)
-                    event.target.value = ''
-                  }}
-                />
-                {replyMode === 'write' && (
-                  <textarea
-                    ref={quickReplyRef}
-                    className={styles.quickReplyInput}
-                    style={{ fontFamily: fontStack(defaultFont.family), fontSize: defaultFont.size || undefined, lineHeight: lineSpacingOf(defaultFont) }}
-                    value={quickReply}
-                    onChange={event => { setQuickReply(event.target.value); setReplyHtmlDirty(false) }}
-                    onPaste={event => {
-                      if (pasteAttachments(event)) return
-                      const markdown = pastedMarkdown(event)
-                      if (!markdown) return
-                      event.preventDefault()
-                      insertReply(markdown)
-                    }}
-                    onKeyDown={event => {
-                      if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-                        event.preventDefault()
-                        sendQuickReply(inbound)
-                        return
-                      }
-                      handleComposeTab(event)
-                    }}
-                    placeholder={replyBar === 'forward' ? 'Add a note to go with the forwarded message…' : `Reply to ${parseAddress(quickReplyTarget(inbound).from) || 'sender'}…`}
-                    rows={1}
-                  />
-                )}
-                {replyMode === 'html' && (
-                  <textarea
-                    className={`${styles.quickReplyInput} ${styles.quickReplyHtml}`}
-                    value={replyHtml}
-                    onKeyDown={event => handleComposeTab(event, '  ')}
-                    onChange={event => { setReplyHtml(event.target.value); setReplyHtmlDirty(true) }}
-                    onPaste={event => { pasteAttachments(event) }}
-                    placeholder="Advanced: edit the message HTML directly. Changes here replace what you wrote."
-                    spellCheck={false}
-                  />
-                )}
-                {replyMode === 'preview' && (
-                  // The wrapper scrolls, not the iframe: iOS expands iframes instead of
-                  // scrolling them, so the frame is sized to its content on load.
-                  <div className={styles.replyPreviewWrap}>
-                    <iframe
-                      className={styles.replyPreview}
-                      sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation"
-                      srcDoc={frameHtml(replyEffHtml, true, readerSpacing, resolvedTheme)}
-                      title="Reply preview"
-                      onLoad={event => fitFrame(event.currentTarget)}
-                    />
-                  </div>
-                )}
-                {replyMode === 'plain' && <pre className={styles.replySource}>{replyEffText || '(empty)'}</pre>}
-                {replyMode === 'raw' && <pre className={styles.replySource}>{replyRaw}</pre>}
-                <button
-                  className={styles.quickReplySend}
-                  title="Send reply (Cmd/Ctrl + Enter)"
-                  disabled={!canSend}
-                  onClick={() => sendQuickReply(inbound)}
-                >
-                  {ICONS.send}
-                </button>
-              </div>
-                {replyMode === 'write' && replySig && signatureBody.trim() && (
-                <div className={`${styles.composeSignature} ${sigExpanded ? styles.composeSignatureOpen : ''}`}>
-                    <div className={styles.composeSignatureBar}>
-                      <button
-                        type="button"
-                        className={styles.composeSignatureLabel}
-                        onClick={toggleSignature}
-                        aria-expanded={sigExpanded}
-                      >
-                        {ownSignature ? 'Signature' : 'Signature · default'}
-                        <span className={styles.composeSignatureChevron} aria-hidden>{sigExpanded ? '▾' : '▸'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        className={styles.composeSignatureEdit}
-                        onClick={() => { setSignatureTab(isAdmin && !ownSignature ? 'company' : 'personal'); setSettingsTab('signature'); setSettingsOpen(true) }}
-                      >
-                        Edit
-                      </button>
-                    </div>
-                  {signatureMarkSrc && (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img className={styles.composeSignatureLogo} src={signatureMarkSrc} alt="" />
-                  )}
-                  <div
-                    className={styles.composeSignatureBody}
-                    onClick={expandSignatureFromBody}
-                    dangerouslySetInnerHTML={{ __html: asRichHtml(signatureBody) }}
-                  />
-                  <button
-                    type="button"
-                    className={styles.composeSignatureMore}
-                    onClick={toggleSignature}
-                    aria-expanded={sigExpanded}
-                  >
-                    {sigExpanded ? 'Show less' : 'Show full signature'}
-                  </button>
-                </div>
-              )}
-            </div>
-            )
+            return null
           })()}
         </>
       )
@@ -9673,6 +9238,11 @@ export default function DevMailPage() {
                 <button className={styles.actionBtn} onClick={() => forwardSentMessage(selectedSent)}>
                   {ICONS.forward} Forward
                 </button>
+                {sentIsThread && (
+                  <button className={styles.actionBtn} onClick={() => void forwardWholeThread(conversation)}>
+                    {ICONS.forward} Forward all
+                  </button>
+                )}
                 <span className={styles.actionSpacer} />
                 <span className={styles.labelWrap} ref={labelWrapRef}>
                   <button
@@ -9791,9 +9361,6 @@ export default function DevMailPage() {
                   label="More actions for this conversation"
                   buttonClassName={styles.iconBtn}
                   actions={[
-                    ...(sentIsThread
-                      ? [{ key: 'forward-all', label: 'Forward all', icon: ICONS.forward, onSelect: () => void forwardWholeThread(conversation) }]
-                      : []),
                     {
                       key: 'print',
                       label: 'Print',
@@ -12411,14 +11978,6 @@ export default function DevMailPage() {
                 Keyboard shortcuts, as in Gmail: c to compose, e to archive, g then i for the Inbox, and more. Press ? to see them
                 all. Esc, the arrow keys, ⌘ Enter, ⌘ Z and ⌘ A work either way.
               </span>
-            </label>
-            <label className={styles.settingsToggle}>
-              <input
-                type="checkbox"
-                checked={settings.replyStyle === 'mini'}
-                onChange={event => setMailSettings(current => ({ ...current, replyStyle: event.target.checked ? 'mini' : 'panel' }))}
-              />
-              <span>Reply in the small bar under the conversation. With this off, Reply, Reply all and Forward open the full composer.</span>
             </label>
             <label className={styles.settingsToggle}>
               <input
