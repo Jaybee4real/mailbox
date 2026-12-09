@@ -1387,8 +1387,10 @@ async function fetchStash(kind: 'draft' | 'template', headers: StashHeaders, mai
   }
 }
 
-function putStash(kind: 'draft' | 'template', id: string, data: unknown, headers: StashHeaders, mailbox?: string): void {
-  fetch('/api/mail/stash', { method: 'PUT', headers, body: JSON.stringify({ kind, id, data, mailbox }) }).catch(() => {})
+function putStash(kind: 'draft' | 'template', id: string, data: unknown, headers: StashHeaders, mailbox?: string): Promise<boolean> {
+  return fetch('/api/mail/stash', { method: 'PUT', headers, body: JSON.stringify({ kind, id, data, mailbox }) })
+    .then(response => response.ok)
+    .catch(() => false)
 }
 
 function deleteStashItem(kind: 'draft' | 'template', id: string, headers: StashHeaders): void {
@@ -5128,7 +5130,7 @@ export default function DevMailPage() {
   const saveTemplate = useCallback(
     (template: MailTemplate) => {
       setTemplates(list => [...list.filter(entry => entry.id !== template.id), template])
-      putStash('template', template.id, template, apiHeaders())
+      void putStash('template', template.id, template, apiHeaders())
     },
     [apiHeaders],
   )
@@ -5293,6 +5295,10 @@ export default function DevMailPage() {
     [uploadInlineImage],
   )
 
+  const draftSaveRun = useRef(0)
+  const draftEdited = useRef(false)
+  const [draftStatus, setDraftStatus] = useState<'saving' | 'saved' | 'failed' | null>(null)
+
   const saveDraftNow = useCallback(
     (data: ComposeData, id: string | null, files: Attachment[] = [], draftBox?: string): string => {
       const draftKey = id ?? uid()
@@ -5304,9 +5310,14 @@ export default function DevMailPage() {
       const headers = apiHeaders()
       if (hasContent) {
         const stored = { ...data, attachments: saved }
-        putStash('draft', draftKey, stored, headers, draftBox)
+        const run = ++draftSaveRun.current
+        void putStash('draft', draftKey, stored, headers, draftBox).then(saved => {
+          if (run === draftSaveRun.current) setDraftStatus(saved ? 'saved' : 'failed')
+        })
         setDrafts(current => [{ id: draftKey, savedAt, data: stored, mailbox: draftBox ?? current.find(entry => entry.id === draftKey)?.mailbox }, ...current.filter(entry => entry.id !== draftKey)])
       } else {
+        draftSaveRun.current += 1
+        setDraftStatus(null)
         deleteStashItem('draft', draftKey, headers)
         setDrafts(current => current.filter(entry => entry.id !== draftKey))
       }
@@ -5316,7 +5327,17 @@ export default function DevMailPage() {
   )
 
   useEffect(() => {
-    if (!composeOpen) return
+    if (!composeOpen) {
+      draftEdited.current = false
+      setDraftStatus(null)
+      return
+    }
+    const edited = draftEdited.current
+    draftEdited.current = true
+    if (edited) {
+      draftSaveRun.current += 1
+      setDraftStatus('saving')
+    }
     if (draftTimerRef.current) clearTimeout(draftTimerRef.current)
     draftTimerRef.current = setTimeout(() => {
       setDraftId(current => saveDraftNow(compose, current, attachments, draftMailbox))
@@ -9715,11 +9736,19 @@ export default function DevMailPage() {
         className={styles.composeHead}
         onClick={composeMinimised ? () => setComposeMinimised(false) : undefined}
       >
-        <h2 className={styles.composeTitle}>{composeMinimised ? compose.subject.trim() || composeTitle(compose) : composeTitle(compose)}</h2>
-        {!composeMinimised && drafts.some(entry => entry.id === draftId) && (
-          <span className={styles.composeSaved} title="Saved to Drafts as you type · Esc closes">
-            {ICONS.check}
-            Saved
+        <h2 className={styles.composeTitle}>
+          <Ticker className={styles.tickerBlock} enabled={tickerOn('composeTitle')}>
+            {composeMinimised ? compose.subject.trim() || composeTitle(compose) : composeTitle(compose)}
+          </Ticker>
+        </h2>
+        {!composeMinimised && (draftStatus === 'saving' || draftStatus === 'failed' || drafts.some(entry => entry.id === draftId)) && (
+          <span
+            className={`${styles.composeSaved} ${draftStatus === 'failed' ? styles.composeSavedFailed : ''}`}
+            role="status"
+            title={draftStatus === 'failed' ? 'This draft could not be saved. It tries again with your next change.' : 'Saved to Drafts as you type · Esc closes'}
+          >
+            {draftStatus === 'saving' ? <span className={styles.composeSavingDot} aria-hidden /> : draftStatus === 'failed' ? ICONS.warn : ICONS.check}
+            {draftStatus === 'saving' ? 'Saving…' : draftStatus === 'failed' ? 'Not saved' : 'Saved'}
           </span>
         )}
         <div className={styles.composeHeadActions} onClick={event => event.stopPropagation()}>

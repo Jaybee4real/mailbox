@@ -2688,6 +2688,22 @@
   width: 12px;
   height: 12px;
 }
+.composeSavedFailed { color: var(--nc-danger); }
+.composeSavingDot {
+  width: 7px;
+  height: 7px;
+  margin: 0 2px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: ncSavingPulse 1s ease-in-out infinite alternate;
+}
+@keyframes ncSavingPulse {
+  from { opacity: .25; }
+  to { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .composeSavingDot { animation: none; }
+}
 .composeHeadActions {
   flex: none;
   margin-left: auto;

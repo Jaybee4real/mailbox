@@ -9,6 +9,7 @@ export const TICKER_SPOTS = [
   { group: 'Reader', on: true, spots: [['readerFrom', 'From'], ['readerTo', 'To and Cc']] },
   { group: 'Attachments', on: true, spots: [['attachName', 'File names in the row'], ['attachChip', 'File names in the composer']] },
   { group: 'Reply bar', on: true, spots: [['replyRecipients', 'Recipients']] },
+  { group: 'Compose', on: true, spots: [['composeTitle', 'Title']] },
 ] as const
 
 export type TickerSpot = (typeof TICKER_SPOTS)[number]['spots'][number][0]
