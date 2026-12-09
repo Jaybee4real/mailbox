@@ -47,3 +47,22 @@ test('the To line comes from the header, not from the copy the provider delivere
   assert.deepEqual(headerAddresses(undefined), [])
   assert.deepEqual(headerAddresses(''), [])
 })
+
+test('a bare sender address takes its name from the From header', async () => {
+  const { namedSender } = await import('./receive.ts')
+
+  assert.deepEqual(namedSender('support@dojah.io', { from: 'Dojah Support <support@dojah.io>' }), { email: 'support@dojah.io', name: 'Dojah Support' })
+  assert.deepEqual(namedSender('a@x.com', { from: 'Someone Else <b@x.com>' }), { email: 'a@x.com', name: null }, 'a header for another address is ignored')
+  assert.deepEqual(namedSender('Ada <a@x.com>', { from: 'Other <a@x.com>' }), { email: 'a@x.com', name: 'Ada' })
+  assert.deepEqual(namedSender('a@x.com', {}), { email: 'a@x.com', name: null })
+})
+
+test('encoded sender names are decoded', async () => {
+  const { decodeHeaderWords, namedSender } = await import('./receive.ts')
+
+  assert.equal(decodeHeaderWords('=?UTF-8?B?S3VkYQ==?='), 'Kuda')
+  assert.equal(decodeHeaderWords('=?utf-8?Q?Caf=C3=A9_Team?='), 'Café Team')
+  assert.equal(decodeHeaderWords('=?UTF-8?B?SGVs?= =?UTF-8?B?bG8=?='), 'Hello', 'adjacent words join without the space between them')
+  assert.equal(decodeHeaderWords('Plain Name'), 'Plain Name')
+  assert.equal(namedSender('no-reply@kuda.com', { from: '=?UTF-8?B?S3VkYQ==?= <no-reply@kuda.com>' }).name, 'Kuda')
+})

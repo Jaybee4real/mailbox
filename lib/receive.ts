@@ -53,6 +53,28 @@ export function parseSender(raw: string): { email: string; name: string | null }
   return { name: null, email: raw.trim() }
 }
 
+export function decodeHeaderWords(value: string): string {
+  return value
+    .replace(/(=\?[^?]+\?[bq]\?[^?]*\?=)\s+(?==\?)/gi, '$1')
+    .replace(/=\?([^?]+)\?([bq])\?([^?]*)\?=/gi, (word, charset: string, encoding: string, text: string) => {
+      const bytes = encoding.toLowerCase() === 'b'
+        ? Buffer.from(text, 'base64')
+        : Buffer.from(text.replace(/_/g, ' ').replace(/=([0-9a-f]{2})/gi, (_match, hex: string) => String.fromCharCode(parseInt(hex, 16))), 'latin1')
+      try {
+        return new TextDecoder(charset).decode(bytes)
+      } catch {
+        return word
+      }
+    })
+}
+
+export function namedSender(from: string, headers: Record<string, unknown>): { email: string; name: string | null } {
+  const sender = parseSender(from)
+  if (sender.name) return sender
+  const header = parseSender(String(headers.from ?? headers.From ?? ''))
+  return header.name && header.email.toLowerCase() === sender.email.toLowerCase() ? { ...sender, name: decodeHeaderWords(header.name) } : sender
+}
+
 function snippet(html: string | null, text: string | null): string {
   const source = text?.trim() || (html ?? '').replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ')
   return source.replace(/\s+/g, ' ').trim().slice(0, 240)
@@ -419,7 +441,7 @@ export async function ingestReceived(
 
     await appendInbound(inbound)
     await noteSender(owner, senderDomain, 'received').catch(() => {})
-    const sender = parseSender(inbound.from)
+    const sender = namedSender(inbound.from, inbound.headers)
     await recordContact(sender.email, sender.name)
     // A backfilled copy is old mail: it is filed, but nobody is buzzed or sent it again.
     if (mode === 'backfill') continue
