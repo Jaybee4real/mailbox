@@ -1072,9 +1072,9 @@ const readerTheme = (spacing: number, dark: boolean, ownDark: boolean) => `<styl
   details.nc-quote[open] .nc-quote-hide { display: inline; }
   /* A glimpse of what is folded, fading out under the line; clicking it opens the rest. */
   .nc-quote-peek {
-    max-height: 20px; overflow: hidden; margin-top: 4px; pointer-events: none; opacity: .75;
-    -webkit-mask-image: linear-gradient(to bottom, #000 50%, rgba(0, 0, 0, .45) 100%);
-    mask-image: linear-gradient(to bottom, #000 50%, rgba(0, 0, 0, .45) 100%);
+    max-height: 48px; overflow: hidden; margin-top: 4px; pointer-events: none; opacity: .75;
+    -webkit-mask-image: linear-gradient(to bottom, #000 42%, transparent 100%);
+    mask-image: linear-gradient(to bottom, #000 42%, transparent 100%);
   }
   details.nc-quote[open] .nc-quote-peek { display: none; }
 </style>`
