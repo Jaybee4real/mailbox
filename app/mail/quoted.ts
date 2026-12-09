@@ -49,7 +49,7 @@ const FORWARD_MARKER = [
 const HEADER_BLOCK = /^\s*(?:\*\s*)?(?:From|De)\s*:\s*\S[\s\S]{0,400}?^\s*(?:\*\s*)?(?:Sent|Date|Enviado)\s*:/im
 
 /** Text the reader must keep: if trimming leaves less than this, nothing is trimmed. */
-const MIN_HEAD_CHARS = 25
+const MIN_HEAD_CHARS = 1
 /** A forward needs a substantial note of its own before its body may be folded. */
 const MIN_HEAD_CHARS_FORWARD = 150
 
