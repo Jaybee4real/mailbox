@@ -1058,7 +1058,7 @@ const readerTheme = (spacing: number, dark: boolean, ownDark: boolean) => `<styl
      paper's own bottom padding. */
   details.nc-quote:not([open]) > summary { margin-bottom: 0; }
   .nc-paper:has(> details.nc-quote:not([open]):last-child) { padding-bottom: 0; }
-  body:has(details.nc-quote:not([open])) { padding-bottom: 4px; }
+  body:has(details.nc-quote:not([open])) { padding-bottom: 0; }
   .nc-quote-line { display: flex; align-items: center; justify-content: flex-start; }
   .nc-quote-line > span {
     display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; padding: 4px 11px;
@@ -1072,9 +1072,9 @@ const readerTheme = (spacing: number, dark: boolean, ownDark: boolean) => `<styl
   details.nc-quote[open] .nc-quote-hide { display: inline; }
   /* A glimpse of what is folded, fading out under the line; clicking it opens the rest. */
   .nc-quote-peek {
-    max-height: 24px; overflow: hidden; margin-top: 4px; pointer-events: none; opacity: .75;
-    -webkit-mask-image: linear-gradient(to bottom, #000 0%, transparent 100%);
-    mask-image: linear-gradient(to bottom, #000 0%, transparent 100%);
+    max-height: 20px; overflow: hidden; margin-top: 4px; pointer-events: none; opacity: .75;
+    -webkit-mask-image: linear-gradient(to bottom, #000 30%, transparent 100%);
+    mask-image: linear-gradient(to bottom, #000 30%, transparent 100%);
   }
   details.nc-quote[open] .nc-quote-peek { display: none; }
 </style>`
@@ -1094,7 +1094,10 @@ const fitFrame = (frame: HTMLIFrameElement) => {
     if (!doc) return
     // The body, not the root: the root is at least as tall as the frame, so it never
     // reports the frame shrinking back when a quote is folded away again.
-    const fit = () => { frame.style.height = `${Math.min(1600, (doc.body?.scrollHeight ?? doc.documentElement.scrollHeight) + 8)}px` }
+    const fit = () => {
+      const slack = doc.querySelector('details.nc-quote:not([open])') ? 0 : 8
+      frame.style.height = `${Math.min(1600, (doc.body?.scrollHeight ?? doc.documentElement.scrollHeight) + slack)}px`
+    }
     const refit = () => requestAnimationFrame(fit)
     fit()
     doc.addEventListener('toggle', refit, true)
