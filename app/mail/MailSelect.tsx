@@ -59,6 +59,7 @@ export default function MailSelect({
   optionStyle,
   prefix,
   label,
+  optionAction,
 }: {
   value: string
   options: Array<{ value: string; label: string; closed?: string; icon?: React.ReactNode; hint?: string }>
@@ -71,6 +72,7 @@ export default function MailSelect({
   optionStyle?: (value: string) => React.CSSProperties
   prefix?: React.ReactNode
   label?: string
+  optionAction?: (value: string) => { label: string; onSelect: () => void } | null
 }) {
   const [open, setOpen] = useState(false)
   const [menuStyle, setMenuStyle] = useState<React.CSSProperties>({})
@@ -149,7 +151,9 @@ export default function MailSelect({
       )}
       {open && (
         <div className={styles.selectMenu} style={menuStyle} role="listbox">
-          {options.map(option => (
+          {options.map(option => {
+            const action = optionAction?.(option.value)
+            const choice = (
             <button
               key={option.value}
               type="button"
@@ -174,7 +178,25 @@ export default function MailSelect({
                 option.label
               )}
             </button>
-          ))}
+            )
+            if (!action) return choice
+            return (
+              <div key={option.value} className={styles.selectOptionRow}>
+                {choice}
+                <button
+                  type="button"
+                  className={styles.selectOptionAction}
+                  onMouseDown={event => event.preventDefault()}
+                  onClick={() => {
+                    action.onSelect()
+                    setOpen(false)
+                  }}
+                >
+                  {action.label}
+                </button>
+              </div>
+            )
+          })}
         </div>
       )}
     </span>

@@ -132,6 +132,33 @@ const LIST_EASE_MS = 460
 const LS_COMPOSE_SIZE_KEY = LS('compose_size')
 const COMPOSE_MIN_W = 480
 const COMPOSE_MIN_H = 380
+const QUOTE_GROW_MS = 320
+const SIGNATURE_GROW_MS = 360
+const COMPOSE_TYPING_MIN = 140
+
+const followInCompose = (element: HTMLElement, duration: number) => {
+  const body = element.closest<HTMLElement>(`.${styles.composeBody}`)
+  if (!body) return
+  const until = performance.now() + duration + 80
+  const step = () => {
+    const scale = body.getBoundingClientRect().height / body.offsetHeight || 1
+    const bodyRect = body.getBoundingClientRect()
+    const rect = element.getBoundingClientRect()
+    const hidden = Math.min(rect.bottom - bodyRect.bottom, rect.top - bodyRect.top) / scale
+    if (hidden > 0) body.scrollTop += hidden
+    if (performance.now() < until) requestAnimationFrame(step)
+  }
+  requestAnimationFrame(step)
+}
+
+const composeFloor = (panel: HTMLElement, scale: number): number => {
+  const body = panel.querySelector<HTMLElement>(`.${styles.composeBody}`)
+  const toolbar = body?.querySelector<HTMLElement>(`.${styles.rteToolbar}`)
+  const editor = toolbar?.parentElement
+  if (!body || !toolbar || !editor) return COMPOSE_MIN_H
+  const editorTop = (editor.getBoundingClientRect().top - body.getBoundingClientRect().top) / scale + body.scrollTop
+  return Math.max(COMPOSE_MIN_H, Math.ceil(panel.offsetHeight - body.clientHeight + editorTop + toolbar.offsetHeight + COMPOSE_TYPING_MIN))
+}
 const LS_LAYOUT_KEY = LS('layout')
 const ROLE_OPTIONS = [
   { value: 'member', label: 'Member' },
@@ -1767,7 +1794,7 @@ export default function DevMailPage() {
     const move = (moveEvent: PointerEvent) => {
       size = {
         width: edges.left ? Math.max(COMPOSE_MIN_W, Math.round((rect.right - moveEvent.clientX) / scale)) : size.width,
-        height: edges.top ? Math.max(COMPOSE_MIN_H, Math.round((rect.bottom - moveEvent.clientY) / scale)) : size.height,
+        height: Math.max(composeFloor(panel, scale), edges.top ? Math.round((rect.bottom - moveEvent.clientY) / scale) : size.height),
       }
       setComposeSize(size)
     }
@@ -2021,6 +2048,14 @@ export default function DevMailPage() {
   }, [sigExpanded])
 
   const toggleSignature = useCallback(() => setSigExpanded(open => !open), [])
+  const signatureFollowed = useRef(false)
+  useEffect(() => {
+    const opened = sigExpanded && !signatureFollowed.current
+    signatureFollowed.current = sigExpanded
+    const signature = composeRef.current?.querySelector<HTMLElement>(`.${styles.composeSignature}`)
+    if (opened && signature) followInCompose(signature, SIGNATURE_GROW_MS)
+  }, [sigExpanded])
+
   const [quickSending, setQuickSending] = useState(false)
   const [replyMode, setReplyMode] = useState<ReplyMode>('write')
   const [replySig, setReplySig] = useState(true)
@@ -5081,6 +5116,12 @@ export default function DevMailPage() {
     },
     [settings, apiHeaders, loadThreads, loadCounts],
   )
+
+  const setDefaultFontFamily = (family: string) => {
+    saveSettings({ ...settings, defaultFont: { ...(settings.defaultFont ?? EMPTY_FONT), family } })
+    setSentFlash(`${family} is now your default font`)
+    window.setTimeout(() => setSentFlash(''), 2500)
+  }
 
   const writingSettings = useMemo(() => writingSettingsFrom(settings.writing), [settings.writing])
   const saveWriting = useCallback((next: WritingSettings) => saveSettings({ ...settings, writing: next }), [saveSettings, settings])
@@ -9638,6 +9679,21 @@ export default function DevMailPage() {
     )
   })()
 
+  const removeQuote = async () => {
+    const forwarding = compose.intent?.kind === 'forward'
+    const agreed = await confirm({
+      title: forwarding ? 'Remove the forwarded message?' : 'Remove the quoted message?',
+      body: forwarding ? (
+        <>The message you are forwarding will not be sent. Recipients get only what you write here and any attached files. You cannot bring it back into this draft.</>
+      ) : (
+        <>The earlier messages will not be quoted under your reply. Recipients see only what you write, and the reply still joins the conversation. You cannot bring them back into this draft.</>
+      ),
+      confirmLabel: 'Remove',
+      danger: true,
+    })
+    if (agreed) setCompose(data => ({ ...data, quoteHtml: '', quoteImages: {} }))
+  }
+
   const composeInRow = !isPhone && (composeMinimised || (!composeExpanded && !composeFull))
   const composePanel = composeOpen ? (
     <div
@@ -9660,9 +9716,10 @@ export default function DevMailPage() {
         onClick={composeMinimised ? () => setComposeMinimised(false) : undefined}
       >
         <h2 className={styles.composeTitle}>{composeMinimised ? compose.subject.trim() || composeTitle(compose) : composeTitle(compose)}</h2>
-        {!composeMinimised && (
-          <span className={styles.composeHint}>
-            drafts autosave<span className={styles.composeHintKeys}> · Esc to close</span>
+        {!composeMinimised && drafts.some(entry => entry.id === draftId) && (
+          <span className={styles.composeSaved} title="Saved to Drafts as you type · Esc closes">
+            {ICONS.check}
+            Saved
           </span>
         )}
         <div className={styles.composeHeadActions} onClick={event => event.stopPropagation()}>
@@ -9921,7 +9978,7 @@ export default function DevMailPage() {
                 setShowCcBcc(false)
               }
             }}
-            placeholder="Write your message"
+            placeholder="Type your message here"
             uploadImage={uploadInlineImage}
             fonts={(settings.fonts ?? []).map(font => font.name)}
             fontFaceCss={fontCss}
@@ -9941,11 +9998,33 @@ export default function DevMailPage() {
             isAdmin={isAdmin}
             onSubmit={() => void sendEmail()}
             requestHeaders={apiHeaders}
+            onDefaultFont={setDefaultFontFamily}
           />
         )}
         {compose.quoteHtml && !compose.campaign.kind && (
-          <details className={styles.composeQuote}>
-            <summary className={styles.composeQuoteLabel}>Quoted message</summary>
+          <details
+            className={styles.composeQuote}
+            onToggle={event => {
+              if (event.currentTarget.open) followInCompose(event.currentTarget, QUOTE_GROW_MS)
+            }}
+          >
+            <summary className={styles.composeQuoteLabel}>
+              <span className={styles.composeQuoteChevron} aria-hidden>{ICONS.chevron}</span>
+              <span>{compose.intent?.kind === 'forward' ? 'Forwarded message' : 'Quoted message'}</span>
+              <button
+                type="button"
+                className={styles.composeQuoteRemove}
+                title="Remove from this email"
+                onClick={event => {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  void removeQuote()
+                }}
+              >
+                {ICONS.trash}
+                Remove
+              </button>
+            </summary>
             <iframe className={styles.composeQuoteFrame} sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" srcDoc={frameHtml(resolveInlineImages(compose.quoteHtml, compose.quoteImages, window.location.origin), true, readerSpacing, resolvedTheme)} title="Quoted message" />
           </details>
         )}

@@ -2413,6 +2413,17 @@
   overflow-y: auto;
 }
 .rteLoading { flex: 1; min-height: 220px; }
+.rtePlaceholder {
+  position: absolute;
+  top: 20px;
+  left: 22px;
+  right: 22px;
+  pointer-events: none;
+  color: var(--nc-fg-4);
+  font: 400 var(--rte-size, 15px)/var(--rte-lead, 1.3) var(--rte-font, Arial, Helvetica, sans-serif);
+}
+.composeBody .rte { min-height: auto; }
+.composeBody .rteContent { min-height: 140px; }
 /* The editing surface deliberately mirrors the sent mail: same font, size and rhythm,
    so what is typed is what arrives. */
 .rteSurface {
@@ -2658,13 +2669,24 @@
   font-size: 11px;
   color: var(--nc-fg-3);
 }
-.composeTitle { flex: none; white-space: nowrap; }
-.composeHead .composeHint {
+.composeTitle {
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.composeSaved {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font: 500 11px/1 var(--nc-font-mono);
+  color: var(--nc-fg-3);
+}
+.composeSaved svg {
+  width: 12px;
+  height: 12px;
 }
 .composeHeadActions {
   flex: none;
@@ -3197,6 +3219,32 @@
 }
 .selectOption:hover { background: var(--nc-ink-3); color: var(--nc-fg-1); }
 .selectOptionOn { background: var(--nc-ink-4); color: var(--nc-accent-fg); }
+.selectOptionRow {
+  position: relative;
+  display: flex;
+}
+.selectOptionRow > .selectOption {
+  flex: 1;
+  padding-right: 96px;
+}
+.selectOptionAction {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
+  padding: 4px 8px;
+  border: 1px solid var(--nc-line-2);
+  border-radius: 6px;
+  background: var(--nc-ink-2);
+  color: var(--nc-fg-2);
+  font: 600 11px/1 var(--nc-font-sans);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--nc-ease-out), color var(--dur-fast) var(--nc-ease-out), border-color var(--dur-fast) var(--nc-ease-out);
+}
+.selectOptionRow:hover .selectOptionAction,
+.selectOptionAction:focus-visible { opacity: 1; }
+.selectOptionAction:hover { color: var(--nc-accent-fg); border-color: var(--nc-accent-fg); }
 
 .toolbar .selectBtn { padding: 7px 10px; font-size: 12px; }
 .selectBtn.rteSelect { font-size: 11.5px; }
@@ -8170,7 +8218,7 @@ button.threadPendingChip {
   background: linear-gradient(to bottom, transparent 0%, var(--nc-ink-1) 78%);
   pointer-events: none;
 }
-.composeSignatureOpen .composeSignatureBody { max-height: none; overflow: visible; cursor: default; }
+.composeSignatureOpen .composeSignatureBody { max-height: 900px; cursor: default; }
 .composeSignatureOpen { padding-bottom: 30px; }
 
 @media (prefers-reduced-motion: reduce) {
@@ -8442,9 +8490,56 @@ button.threadPendingChip {
   font-variant-numeric: tabular-nums;
 }
 
-.composeQuote { margin: 10px 0 0; border: 1px solid var(--nc-line-1); border-radius: 8px; overflow: hidden; }
-.composeQuoteLabel { padding: 6px 10px; font: 500 12px/1.4 var(--nc-font-sans); color: var(--nc-fg-3); cursor: pointer; background: var(--nc-ink-1); }
+.composeQuote { flex-shrink: 0; margin: 10px 0 0; border: 1px solid var(--nc-line-1); border-radius: 8px; overflow: hidden; }
+.composeQuoteLabel {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px 4px 10px;
+  font: 500 12px/1.4 var(--nc-font-sans);
+  color: var(--nc-fg-3);
+  cursor: pointer;
+  background: var(--nc-ink-1);
+}
+.composeQuoteLabel::-webkit-details-marker { display: none; }
+.composeQuoteChevron {
+  display: inline-flex;
+  transform: rotate(-90deg);
+  transition: transform var(--dur-fast) var(--nc-ease-out);
+}
+.composeQuoteChevron svg {
+  width: 11px;
+  height: 11px;
+}
+.composeQuote[open] .composeQuoteChevron { transform: none; }
+.composeQuoteRemove {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  padding: 3px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--nc-fg-3);
+  font: 500 12px/1 var(--nc-font-sans);
+  cursor: pointer;
+  transition: color var(--dur-fast) var(--nc-ease-out), border-color var(--dur-fast) var(--nc-ease-out);
+}
+.composeQuoteRemove svg {
+  width: 13px;
+  height: 13px;
+}
+.composeQuoteRemove:hover { color: var(--nc-danger); border-color: color-mix(in srgb, var(--nc-danger) 40%, transparent); }
 .composeQuoteFrame { display: block; width: 100%; height: 260px; border: 0; background: #fff; }
+.composeQuote[open] .composeQuoteFrame { animation: ncQuoteGrow .32s var(--nc-ease-out) both; }
+@keyframes ncQuoteGrow {
+  from { height: 0; opacity: 0; }
+  to { height: 260px; opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .composeQuote[open] .composeQuoteFrame { animation: none; }
+}
 .attachChipSkeleton { min-width: 170px; height: 40px; display: flex; align-items: center; padding: 0 12px; }
 .attachChipSkeleton .skelBar { width: 100%; height: 10px; }
 .fontRow { display: flex; align-items: center; gap: 10px; padding: 6px 0; font-size: 14px; }
@@ -8726,8 +8821,7 @@ button.threadPendingChip {
   /* Compose is already the whole screen here, so a control that makes it full width has
      nothing to do, and a phone has no Esc key to press. Between them they wrapped the
      compose header onto four lines. */
-  .composeExpandBtn,
-  .composeHintKeys {
+  .composeExpandBtn {
     display: none;
   }
   /* The expanded composer takes its left edge from --list-w, which still holds the

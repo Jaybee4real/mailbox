@@ -606,11 +606,13 @@ function Toolbar({
   uploadImage,
   fonts = [],
   baseFont,
+  onDefaultFont,
 }: {
   editor: Editor
   uploadImage?: (file: File) => Promise<string>
   fonts?: string[]
   baseFont?: BaseFont
+  onDefaultFont?: (family: string) => void
 }) {
   const [pop, setPop] = useState<Pop>(null)
   const popRef = useRef<HTMLDivElement>(null)
@@ -658,6 +660,14 @@ function Toolbar({
           value={currentFamily}
           options={[{ value: '', label: `${defaultFamily} (default)`, closed: defaultFamily }, ...[...BUILTIN_FONTS, ...fonts.filter(font => !BUILTIN_FONTS.includes(font))].map(font => ({ value: font, label: font }))]}
           optionStyle={font => (font ? { fontFamily: `'${font}', Arial, sans-serif` } : {})}
+          optionAction={
+            onDefaultFont
+              ? font =>
+                  font && font !== defaultFamily
+                    ? { label: 'Set default', onSelect: () => onDefaultFont(font) }
+                    : null
+              : undefined
+          }
           onChange={family => {
             if (family) editor.chain().focus().setFontFamily(family).run()
             else editor.chain().focus().unsetFontFamily().run()
@@ -1007,6 +1017,7 @@ export default function RichEditor({
   requestHeaders,
   compact = false,
   onEditor,
+  onDefaultFont,
 }: {
   html: string
   onChange: (html: string) => void
@@ -1031,6 +1042,7 @@ export default function RichEditor({
   compact?: boolean
   /** Hands the editor out, so a tap elsewhere can focus it inside the same gesture and raise the keyboard. */
   onEditor?: (editor: Editor | null) => void
+  onDefaultFont?: (family: string) => void
 }) {
   const tools = Boolean(writing)
   const settings = writing ?? WRITING_DEFAULTS
@@ -1327,7 +1339,7 @@ export default function RichEditor({
       style={{ '--rte-font': fontStack(baseFont?.family ?? ''), '--rte-size': baseFont?.size || '15px', '--rte-lead': String(lineSpacingOf(baseFont)), '--rte-gap': paragraphGap(lineSpacingOf(baseFont)) } as React.CSSProperties}
     >
       {fontFaceCss && <style>{fontFaceCss}</style>}
-      {!compact && <Toolbar editor={editor} uploadImage={uploadImage} fonts={fonts} baseFont={baseFont} />}
+      {!compact && <Toolbar editor={editor} uploadImage={uploadImage} fonts={fonts} baseFont={baseFont} onDefaultFont={onDefaultFont} />}
       {tools && finding && (
         <div className={styles.rteFindBar} role="search">
           <input
@@ -1377,6 +1389,11 @@ export default function RichEditor({
           </div>
         )}
         <EditorContent editor={editor} className={styles.rteContent} />
+        {placeholder && !compact && editor?.isEmpty && (
+          <div className={styles.rtePlaceholder} aria-hidden>
+            {placeholder}
+          </div>
+        )}
         {pasted && (
           <div className={styles.rtePasteUndo} role="status">
             <span>Pasted</span>
