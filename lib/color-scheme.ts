@@ -151,6 +151,23 @@ export function designsForDark(html: string): boolean {
   return /prefers-color-scheme\s*:\s*dark/i.test(html)
 }
 
+const NEAR_WHITE = 0.9
+
+/**
+ * Mail laid out on its own coloured surfaces or background pictures, a newsletter above all,
+ * keeps its light design. Anything else (plain fragments, quoted replies, a signature) is
+ * only text and can be recoloured for a dark reader.
+ */
+export function designedForLight(html: string): boolean {
+  const body = html.replace(/<(style|script|title)\b[\s\S]*?<\/\1>/gi, '')
+  if (/url\(|\sbackground\s*=\s*["']?[^"'\s>]+\.(?:png|jpe?g|gif|webp)/i.test(body)) return true
+  const tags = body.match(/<[a-zA-Z][^>]*>/g) ?? []
+  return tags.some(tag => {
+    const fill = colorsOf(tag.slice(1).split(/[\s>/]/)[0].toLowerCase(), tag).fill
+    return Boolean(fill && luminance(fill) < NEAR_WHITE)
+  })
+}
+
 const OWN_SCHEME_STYLE = String.raw`<style>:root\{color-scheme:light dark;supported-color-schemes:light dark\}@media \(prefers-color-scheme: (?:dark|light)\)\{[^<]*\}<\/style>`
 const OWN_SCHEME_META = /<meta name="(?:color-scheme|supported-color-schemes)" content="light dark">/gi
 const OWN_WRAPPER_START = /^\s*<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark">/i

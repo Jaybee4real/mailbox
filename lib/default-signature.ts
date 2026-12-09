@@ -40,11 +40,14 @@ export function defaultSignature(name: string | null | undefined, address: strin
   const who = escapeHtml((name ?? '').trim() || local.replace(/[._-]+/g, ' '))
   const email = escapeHtml(address)
   const phones = [brand.tel ? `Tel: ${escapeHtml(brand.tel)}` : '', mobile ? `Mobile: ${escapeHtml(mobile)}` : ''].filter(Boolean).join(', ')
+  const firm = escapeHtml(brand.legalName)
+  const sameAsFirm = [brand.legalName, brand.name].some(label => label.trim().toLowerCase() === who.toLowerCase())
+  const signedAs = sameAsFirm ? firm : `${who} | ${firm}`
   const line2 = [brand.address ? escapeHtml(brand.address) : '', phones].filter(Boolean).join(' | ')
 
   return [
     `<p><img src="${escapeHtml(brand.markUrl)}" width="${MARK_WIDTH}" alt="${escapeHtml(brand.name)}" style="${markStyle(brand, MARK_WIDTH)}" /></p>`,
-    `<p><span style="font-size: 10pt; color: ${accent};"><strong>${who} | ${escapeHtml(brand.legalName)}</strong></span></p>`,
+    `<p><span style="font-size: 10pt; color: ${accent};"><strong>${signedAs}</strong></span></p>`,
     line2 ? `<p><span style="font-size: 10pt; color: ${accent};">${line2}</span></p>` : '',
     `<p><span style="font-size: 8pt; color: ${accent};">Email: </span>`,
     `<a target="_blank" rel="noopener noreferrer nofollow" href="mailto:${email}"><span style="font-size: 8pt; color: ${link};"><u>${email}</u></span></a></p>`,

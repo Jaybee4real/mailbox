@@ -8,14 +8,14 @@ import ActionMenu, { type MenuAction } from './ActionMenu'
 import LoginShell from './LoginShell'
 import { usePasskeyDevice } from './passkey-support'
 import { parseQuery, matchesQuery, serverSearchParams, splitForServer } from './search'
-import { useChoose, useConfirm, usePrompt } from './ConfirmDialog'
+import { useConfirm, usePrompt } from './ConfirmDialog'
 import { matchContacts, mergeContacts, type BookContact } from './contact-book'
 import { subscribePush, unsubscribePush, useInstall, useNotifications } from './pwa'
 import { InstallGuide } from './InstallGuide'
 import RichEditor from './RichEditor'
 import type { Editor } from '@tiptap/react'
 import { inlineEmailStyles, htmlToPlainText, dropUnreachableImages, keepBlankLines, keepSpaces, outlookSafeImages, stripOwnPixel, healGooglePrivateImages } from '@/lib/email-html'
-import { adaptiveEmail, designsForDark, nestsAdaptive, pinColorScheme } from '@/lib/color-scheme'
+import { adaptiveEmail, designedForLight, designsForDark, nestsAdaptive, pinColorScheme } from '@/lib/color-scheme'
 import { BUILTIN_FONTS, DEFAULT_LINE_SPACING, EMPTY_FONT, FONT_SIZES, LINE_SPACINGS, fontFaceCss, fontStack, lineSpacingOf, type BaseFont, type CustomFont, paragraphGap } from '@/lib/fonts'
 import MailSelect, { GLYPH } from './MailSelect'
 import { handleComposeTab } from './tabKey'
@@ -78,6 +78,7 @@ import { formatWait, readPause, readThrottle } from './pause'
 import { readDeepLink, spacedCode, type DeepLink } from '@/lib/deep-links'
 import { startProductAnalytics } from '@/lib/monitoring.client'
 import { parseAddress, replyAllFor, replyFor } from './recipients'
+import { quoteDate, quoteSender, readerDate, senderLabel } from './mail-format'
 import LinkSettings, { defaultLinkSettings, linkSettingsFromShare, linkSettingsPayload, linkSummary, linkTerms, type LinkSettingsValue } from './LinkSettings'
 import { shareGate, type ShareAccess } from '@/lib/share-policy'
 
@@ -229,6 +230,7 @@ type SentEmail = {
   isAuto?: boolean
   /** Waiting out the send delay; it belongs in Sent with a countdown, not in Scheduled. */
   delayed?: boolean
+  preview?: string
   origin?: { device: string | null; location: string | null; ip: string | null } | null
 }
 
@@ -379,6 +381,19 @@ type ComposeData = {
   /** The quoted message's own pictures, sent inline so the quote shows them. */
   inlineParts?: InlinePart[]
   inReplyTo?: string
+  intent?: ComposeIntent
+}
+
+type ComposeIntent = { kind: 'reply' | 'forward'; to?: string }
+
+const composeTitle = (data: ComposeData): string => {
+  if (data.intent?.kind === 'forward') return data.subject.trim() ? `Forward: ${data.subject.trim()}` : 'Forward'
+  const who = data.intent?.to || (data.to[0] ? senderLabel(data.to[0]) : '')
+  if (data.intent?.kind === 'reply' || data.inReplyTo) {
+    const others = data.to.length > 1 ? ` and ${data.to.length - 1} more` : ''
+    return who ? `Reply to ${who}${others}` : 'Reply'
+  }
+  return 'New message'
 }
 
 type ParkedCompose = { key: string; data: ComposeData; attachments: Attachment[]; mailbox?: string; minimised: boolean }
@@ -1001,10 +1016,9 @@ function countRemoteRefs(html: string | null): number {
   return (html.match(/(?:src|background)\s*=\s*["']?https?:\/\//gi) ?? []).length
 }
 
-// Show the email in its true colours on a light "paper" card, framed by the dark
-// reader. The markup is left untouched — the card supplies a legible white surface
-// for bare fragments, and emails that paint their own background render as designed.
-// Mail that ships its own dark design is shown in it instead, with no card.
+// Mail laid out on its own light surfaces keeps its true colours on a light "paper" card in
+// the dark reader. Mail with its own dark design, or plain mail recoloured for dark by
+// adaptiveEmail, is shown with no card.
 const readerTheme = (spacing: number, dark: boolean, ownDark: boolean) => `<style>
   :root { color-scheme: ${ownDark ? 'dark' : 'light'}; }
   /* Transparent so the framed document takes the app's themed surface from the
@@ -1237,8 +1251,9 @@ function ownLinkTargets(html: string): string {
 
 // When allowRemote is false the CSP blocks remote fetches so tracking pixels never load.
 function frameHtml(source: string, allowRemote: boolean, spacing = DEFAULT_LINE_SPACING, theme: ThemeBase = 'light'): string {
-  const html = nestsAdaptive(source) ? adaptiveEmail(source) : source
   const dark = theme === 'dark'
+  const unpinned = nestsAdaptive(source) ? adaptiveEmail(source) : source
+  const html = theme !== 'light' && !designsForDark(unpinned) && !designedForLight(unpinned) ? adaptiveEmail(unpinned) : unpinned
   const csp = allowRemote
     ? `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src * data:; style-src 'unsafe-inline' *; font-src * data:; media-src * data:">`
     : `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${window.location.origin} ${OWN_IMAGE_HOSTS} data:; style-src 'unsafe-inline'; font-src data:">`
@@ -1256,6 +1271,8 @@ function frameHtml(source: string, allowRemote: boolean, spacing = DEFAULT_LINE_
   })
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${csp}${readerTheme(spacing, dark, ownDark)}<base target="_blank"></head><body><div class="nc-paper">${ownLinkTargets(stripOwnPixel(pinColorScheme(content, theme !== 'light')))}</div>${stylesheets.join('')}</body>`
 }
+
+const fullFrom = (email: InboundEmail): string => headerValue(email, 'from') || email.from
 
 function headerValue(email: InboundEmail, key: string): string {
   const headers = email.headers || {}
@@ -1683,7 +1700,6 @@ const FOLDER_ICONS: Record<Folder, React.ReactNode> = {
 
 export default function DevMailPage() {
   const confirm = useConfirm()
-  const choose = useChoose()
   const promptFor = usePrompt()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -2091,6 +2107,7 @@ export default function DevMailPage() {
   // Once the recipients have been touched they are the writer's, including when emptied.
   const [replyRecipsEdited, setReplyRecipsEdited] = useState(false)
   const [replyBar, setReplyBar] = useState<null | 'reply' | 'all' | 'forward'>(null)
+  const [replyFrom, setReplyFrom] = useState<{ id: string; address: string } | null>(null)
   const quickReplyRef = useRef<HTMLTextAreaElement>(null)
   const [replyRich, setReplyRich] = useState('')
   const [phoneRecipsOpen, setPhoneRecipsOpen] = useState(false)
@@ -2752,7 +2769,7 @@ export default function DevMailPage() {
       const response = await fetch(`/api/mail/scheduled${mailboxQuery}`, { headers: apiHeaders() })
       const data = await response.json()
       if (!data.ok) return
-      type Waiting = { id: string; subject: string; to: string[]; sendAfter: string; createdAt: string; owner: string; delayed: boolean | null; inReplyTo: string | null }
+      type Waiting = { id: string; subject: string; to: string[]; sendAfter: string; createdAt: string; owner: string; delayed: boolean | null; inReplyTo: string | null; preview?: string }
       setQueuedSends(
         (data.scheduled as Waiting[]).map(entry => ({
           delayed: entry.delayed ?? Date.parse(entry.sendAfter) - Date.parse(entry.createdAt) <= LONGEST_DELAY_MS,
@@ -2771,6 +2788,7 @@ export default function DevMailPage() {
           openedAt: null,
           owner: entry.owner,
           inReplyTo: entry.inReplyTo,
+          preview: entry.preview,
         })),
       )
     } catch {}
@@ -4536,6 +4554,7 @@ export default function DevMailPage() {
     )
   })
   const [bodyMissing, setBodyMissing] = useState<Set<string>>(() => new Set())
+  const [bodyFetched, setBodyFetched] = useState<Set<string>>(() => new Set())
   const [bodyRetry, setBodyRetry] = useState(0)
   useEffect(() => {
     const onBackOnline = () => setBodyRetry(count => count + 1)
@@ -4550,11 +4569,13 @@ export default function DevMailPage() {
       bodyRequests.current.add(member.id)
       const missed = () => {
         bodyRequests.current.delete(member.id)
+        setBodyFetched(current => (current.has(member.id) ? current : new Set(current).add(member.id)))
         setBodyMissing(current => (current.has(member.id) ? current : new Set(current).add(member.id)))
       }
       takeBody(member.id)
         .then(data => {
           if (!data?.ok) return missed()
+          setBodyFetched(current => (current.has(member.id) ? current : new Set(current).add(member.id)))
           setBodyMissing(current => {
             if (!current.has(member.id)) return current
             const next = new Set(current)
@@ -5743,22 +5764,40 @@ export default function DevMailPage() {
    * An account that opens every mailbox is asked which one a message goes out from, defaulting
    * to the mailbox the message being answered arrived in. Null means the question was dismissed.
    */
-  const pickSendAs = async (preferred?: string | null): Promise<{ address: string; name: string } | null | undefined> => {
-    if (!mailboxAll || mailboxes.length < 2) return undefined
+  const sendFromOptions = useMemo(
+    () => mailboxes.map(entry => ({ value: entry.address.toLowerCase(), label: entry.name, hint: entry.address })),
+    [mailboxes],
+  )
+  const choosesSender = mailboxAll && mailboxes.length > 1
+
+  const senderFor = (preferred?: string | null): string => {
     const own = (account?.address ?? '').toLowerCase()
-    const listed = mailboxes.map(entry => ({ value: entry.address.toLowerCase(), label: entry.name, hint: entry.address }))
     const wanted = preferred?.toLowerCase() || (mailbox !== 'all' ? mailbox.toLowerCase() : own)
-    const initial = listed.some(option => option.value === wanted) ? wanted : own
-    const options = [...listed.filter(option => option.value === initial), ...listed.filter(option => option.value !== initial)]
-    const picked = await choose({
-      title: 'Send from which mailbox?',
-      body: 'It goes out from the mailbox you pick and is filed in that mailbox\'s Sent folder.',
-      confirmLabel: 'Send',
-      choices: { options, initial },
-    })
-    if (!picked) return null
-    return { address: picked, name: picked === own ? '' : mailboxes.find(entry => entry.address.toLowerCase() === picked)?.name ?? '' }
+    return sendFromOptions.some(option => option.value === wanted) ? wanted : own
   }
+
+  const sendAsFor = (preferred?: string | null): { address: string; name: string } | undefined => {
+    if (!choosesSender) return undefined
+    const own = (account?.address ?? '').toLowerCase()
+    const address = senderFor(preferred)
+    return { address, name: address === own ? '' : mailboxes.find(entry => entry.address.toLowerCase() === address)?.name ?? '' }
+  }
+
+  const replySenderFor = (message: InboundEmail) => senderFor(replyFrom?.id === message.id ? replyFrom.address : message.owner)
+
+  const replyFromRow = (message: InboundEmail) =>
+    choosesSender ? (
+      <div className={styles.replyRecipRow}>
+        <span className={styles.replyRecipLabel}>From</span>
+        <MailSelect
+          value={replySenderFor(message)}
+          options={sendFromOptions}
+          ariaLabel="Send from mailbox"
+          buttonClassName={styles.sendFromBtn}
+          onChange={value => setReplyFrom({ id: message.id, address: value })}
+        />
+      </div>
+    ) : null
 
   const sendEmail = async () => {
     setComposeError('')
@@ -5815,8 +5854,7 @@ export default function DevMailPage() {
       writingSettings,
     )
     if (!(await confirmIssues(issues))) return
-    const sendAs = await pickSendAs(draftId ? draftMailbox ?? selectedInbound?.owner : selectedInbound?.owner ?? draftMailbox)
-    if (sendAs === null) return
+    const sendAs = sendAsFor(draftMailbox ?? selectedInbound?.owner)
 
     if (settings.confirmSend && !scheduledAt) {
       const recipientList = [...compose.to, ...compose.cc, ...compose.bcc].join(', ')
@@ -6006,7 +6044,7 @@ export default function DevMailPage() {
       .split('\n')
       .map(line => `> ${line}`)
       .join('\n')
-    return `\n\nOn ${new Date(when).toLocaleString()}, ${from} wrote:\n\n${body}`
+    return `\n\nOn ${quoteDate(when)}, ${quoteSender(from)} wrote:\n\n${body}`
   }
 
   const quoteBlock = (from: string, when: string, html: string | null, text: string | null) =>
@@ -6022,8 +6060,9 @@ export default function DevMailPage() {
   const replyTo = (entry: InboundEmail) => {
     openCompose({
       to: replyFor(entry, ownAddresses(entry)),
+      intent: { kind: 'reply', to: senderLabel(fullFrom(entry)) },
       subject: replySubject(entry.subject, settings.subjectPrefixes),
-      quoteHtml: quoteBlock(entry.from, entry.receivedAt, entry.html, entry.text),
+      quoteHtml: quoteBlock(fullFrom(entry), entry.receivedAt, entry.html, entry.text),
       useSignature: true,
       inReplyTo: headerValue(entry, 'message-id') || entry.id,
     })
@@ -6041,8 +6080,9 @@ export default function DevMailPage() {
     openCompose({
       to,
       cc,
+      intent: { kind: 'reply', to: senderLabel(fullFrom(latest)) },
       subject: replySubject(latest.subject, settings.subjectPrefixes),
-      quoteHtml: quoteBlock(latest.from, latest.receivedAt, latest.html, latest.text),
+      quoteHtml: quoteBlock(fullFrom(latest), latest.receivedAt, latest.html, latest.text),
       useSignature: true,
       inReplyTo: headerValue(latest, 'message-id') || latest.id,
     })
@@ -6175,8 +6215,7 @@ export default function DevMailPage() {
       { ...writingSettings, checkEmptyBody: writingSettings.checkEmptyBody && replyBar !== 'forward' },
     )
     if (!(await confirmIssues(issues))) return
-    const sendAs = await pickSendAs(entry.owner)
-    if (sendAs === null) return
+    const sendAs = sendAsFor(replySenderFor(entry))
     setQuickSending(true)
     setReplyError('')
     try {
@@ -6249,6 +6288,7 @@ export default function DevMailPage() {
     openCompose({
       to,
       cc,
+      intent: { kind: 'reply' },
       subject: replySubject(sent.subject, settings.subjectPrefixes),
       quoteHtml: quoteBlock(sent.from, sent.createdAt, detail?.html ?? null, detail?.text ?? null),
       useSignature: true,
@@ -6272,7 +6312,8 @@ export default function DevMailPage() {
         bcc: draft.bcc,
         subject: draft.subject,
         bodyHtml,
-        quoteHtml: draft.quoteHtml ?? quoteBlock(target.from, target.receivedAt, target.html, target.text),
+        quoteHtml: draft.quoteHtml ?? quoteBlock(fullFrom(target), target.receivedAt, target.html, target.text),
+        intent: replyBar === 'forward' ? { kind: 'forward' } : { kind: 'reply', to: senderLabel(fullFrom(target)) },
         quoteImages: draft.quoteImages,
         inlineParts: draft.inlineParts,
         useSignature: draft.useSignature,
@@ -6366,7 +6407,7 @@ export default function DevMailPage() {
   // Carries the whole original mail (full HTML), not a stripped snippet.
   const forwardQuote = (source: ForwardSource, history = '', headOnly = false): string => {
     const cc = source.cc.length ? `<br>Cc: ${escapeHtml(source.cc.join(', '))}` : ''
-    const header = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:13px;color:#5A5170;border-left:3px solid ${CLIENT_BRAND.accent};padding:4px 0 4px 12px;margin:0 0 16px;">---------- Forwarded message ----------<br>From: ${escapeHtml(source.from)}<br>Date: ${escapeHtml(new Date(source.date).toLocaleString())}<br>Subject: ${escapeHtml(source.subject)}<br>To: ${escapeHtml(source.to.join(', '))}${cc}</div>`
+    const header = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:13px;color:#5A5170;border-left:3px solid ${CLIENT_BRAND.accent};padding:4px 0 4px 12px;margin:0 0 16px;">---------- Forwarded message ----------<br>From: ${escapeHtml(quoteSender(source.from))}<br>Date: ${escapeHtml(quoteDate(source.date))}<br>Subject: ${escapeHtml(source.subject)}<br>To: ${escapeHtml(source.to.join(', '))}${cc}</div>`
     return `${header}${forwardBody(source, headOnly)}${history}`
   }
 
@@ -6376,7 +6417,7 @@ export default function DevMailPage() {
     if (!earlier.length) return ''
     const blocks = [...earlier]
       .reverse()
-      .map(source => `<div>On ${escapeHtml(new Date(source.date).toLocaleString())}, ${escapeHtml(source.from)} wrote:</div><blockquote class="gmail_quote" style="margin:0 0 0 .8ex;border-left:1px solid #ccc;padding-left:1ex">${forwardBody(source, true)}</blockquote>`)
+      .map(source => `<div>On ${escapeHtml(quoteDate(source.date))}, ${escapeHtml(quoteSender(source.from))} wrote:</div><blockquote class="gmail_quote" style="margin:0 0 0 .8ex;border-left:1px solid #ccc;padding-left:1ex">${forwardBody(source, true)}</blockquote>`)
       .join('')
     return `<div class="gmail_quote_container">${blocks}</div>`
   }
@@ -6391,6 +6432,7 @@ export default function DevMailPage() {
 
   const forwardEmail = (source: ForwardSource, earlier: ForwardSource[] = [], inReplyTo?: string) => {
     openCompose({
+      intent: { kind: 'forward' },
       subject: forwardSubject(source.subject, settings.subjectPrefixes),
       quoteHtml: forwardWithHistory(source, earlier),
       quoteImages: { ...Object.assign({}, ...earlier.map(entry => entry.images ?? {})), ...(source.images ?? {}) },
@@ -6405,6 +6447,7 @@ export default function DevMailPage() {
     if (!sources.length) return
     const latest = sources[sources.length - 1]
     openCompose({
+      intent: { kind: 'forward' },
       subject: forwardSubject(latest.subject, settings.subjectPrefixes),
       quoteHtml: sources.map(source => forwardQuote(source, '', true)).join('<br>'),
       quoteImages: Object.assign({}, ...sources.map(entry => entry.images ?? {})),
@@ -6417,7 +6460,7 @@ export default function DevMailPage() {
     id: message.id,
     kind: 'inbound',
     subject: message.subject,
-    from: message.from,
+    from: fullFrom(message),
     date: message.receivedAt,
     to: message.to,
     cc: message.cc ?? [],
@@ -6615,7 +6658,7 @@ export default function DevMailPage() {
           <div><strong>From:</strong> ${escapeHtml(from)}</div>
           ${recipients.to?.length ? `<div><strong>To:</strong> ${escapeHtml(recipients.to.join(', '))}</div>` : ''}
           ${recipients.cc?.length ? `<div><strong>Cc:</strong> ${escapeHtml(recipients.cc.join(', '))}</div>` : ''}
-          <div><strong>Date:</strong> ${new Date(when).toLocaleString()}</div>
+          <div><strong>Date:</strong> ${escapeHtml(quoteDate(when))}</div>
         </td>
         <td style="vertical-align:top;text-align:right;width:110px;">
           <img src="${PRINT_MARK_URL}" alt="${escapeHtml(CLIENT_BRAND.name)}" width="64" height="46"
@@ -7836,7 +7879,7 @@ export default function DevMailPage() {
     }
     if (readerMode === 'html') return <pre className={styles.readerSource}>{formatHtmlSource(message.html ?? '')}</pre>
     if (readerMode === 'raw') return <pre className={styles.readerSource}>{rawInboundMessage(message)}</pre>
-    // preview
+    if (message.html === null && !bodyFetched.has(message.id) && !bodyMissing.has(message.id)) return <BodySkeleton />
     if (!hasMarkup(message.html)) {
       const source = message.text?.trim() ? message.text : (message.html ?? '')
       const plain = splitQuotedText(source)
@@ -8070,8 +8113,9 @@ export default function DevMailPage() {
     openCompose({
       to,
       cc,
+      intent: { kind: 'reply', to: senderLabel(fullFrom(message)) },
       subject: replySubject(message.subject, settings.subjectPrefixes),
-      quoteHtml: quoteBlock(message.from, message.receivedAt, message.html, message.text),
+      quoteHtml: quoteBlock(fullFrom(message), message.receivedAt, message.html, message.text),
       useSignature: true,
       inReplyTo: headerValue(message, 'message-id') || message.id,
     })
@@ -8156,6 +8200,41 @@ export default function DevMailPage() {
   }
 
   // One message in a conversation (inbound or our sent reply) — shared by list + bubble layouts.
+  const pendingSendsIn = (items: ThreadItem[]): SentEmail[] => {
+    const bare = (value?: string | null) => (value ?? '').replace(/[<>]/g, '').trim().toLowerCase()
+    const tokens = new Set(
+      items.flatMap(item =>
+        item.kind === 'inbound'
+          ? [item.id, ...messageTokens(item.inbound)].map(bare)
+          : [item.id, item.sent.providerId ?? ''].map(bare),
+      ).filter(Boolean),
+    )
+    return queuedSends.filter(sent => sent.delayed && tokens.has(bare(sent.inReplyTo)))
+  }
+
+  const renderPendingSend = (sent: SentEmail) => {
+    const sendsAt = sent.scheduledAt ? Date.parse(sent.scheduledAt) : 0
+    return (
+      <div key={sent.id} className={`${styles.threadMsg} ${styles.threadMsgStatic} ${styles.threadMsgPending}`}>
+        <div className={styles.threadMsgHead}>
+          <span className={styles.avatar}>{(identityName || 'Y')[0].toUpperCase()}</span>
+          <span className={styles.threadMsgMeta}>
+            <span className={styles.threadMsgFrom}>
+              <span className={styles.threadMsgFromText}>You</span>
+            </span>
+            <span className={styles.threadMsgSnippet}>{sent.preview || sent.subject}</span>
+          </span>
+          <span className={styles.threadPendingChip}>
+            {sendsAt > now ? `Sending in ${formatCountdown(sendsAt - now)}` : 'Sending…'}
+          </span>
+          <button type="button" className={styles.toastUndo} onClick={() => void undoQueuedSend(sent.id)}>
+            Undo
+          </button>
+        </div>
+      </div>
+    )
+  }
+
   const renderThreadMessage = (item: ThreadItem, open: boolean, layout: 'list' | 'bubbles', items: ThreadItem[]) => {
     const mine = item.kind === 'sent'
     const from = mine ? 'You' : parseAddress(item.inbound.from)
@@ -8254,7 +8333,7 @@ export default function DevMailPage() {
             </span>
           )}
           {renderMessageActions(item, items)}
-          <span className={styles.threadMsgDate} title={new Date(when).toLocaleString()}>{formatStamp(when)}</span>
+          <span className={styles.threadMsgDate} title={quoteDate(when)}>{formatStamp(when)}</span>
           {folds && <span className={styles.threadChevron} aria-hidden>{ICONS.chevron}</span>}
         </div>
         {(open || threadEverOpen.has(item.id)) && (
@@ -8266,7 +8345,7 @@ export default function DevMailPage() {
               {recips.cc.length > 0 && <div><dt>Cc</dt><dd>{recips.cc.join(', ')}</dd></div>}
               {recips.bcc.length > 0 && <div><dt>Bcc</dt><dd>{recips.bcc.join(', ')}</dd></div>}
               {!mine && item.inbound.replyTo.length > 0 && <div><dt>Reply-To</dt><dd>{item.inbound.replyTo.join(', ')}</dd></div>}
-              <div><dt>Date</dt><dd>{new Date(when).toLocaleString()}</dd></div>
+              <div><dt>Date</dt><dd>{quoteDate(when)}</dd></div>
               <div><dt>Message ID</dt><dd>{mine ? item.sent.id : headerValue(item.inbound, 'message-id') || item.inbound.id}</dd></div>
               {!mine && !plainSpoken && authSummary(item.inbound) && <div><dt>Security</dt><dd>{authSummary(item.inbound)}</dd></div>}
             </dl>
@@ -8333,6 +8412,7 @@ export default function DevMailPage() {
       const inboundMembers = threadMembers(inbound.id)
       const unified = unifiedThread(inbound.id)
       const isThread = unified.length > 1
+      const pendingHere = pendingSendsIn(unified)
       const starter = isThread ? unified[0] : null
       const starterInbound = starter?.kind === 'inbound' ? starter.inbound : null
       const headline = starter?.kind === 'sent'
@@ -8406,7 +8486,7 @@ export default function DevMailPage() {
                   </button>
                 </span>
               </div>
-              <div className={styles.readerDate}>{new Date(headline.date).toLocaleString()}</div>
+              <div className={styles.readerDate}>{readerDate(headline.date, now)}</div>
             </div>
             {inbound.risk && inbound.risk !== 'clean' && (
               <div className={styles.riskBanner} role="alert">
@@ -8666,12 +8746,14 @@ export default function DevMailPage() {
               </button>
             </div>
           )}
-          {isThread || readerLayout === 'bubbles' ? (
+          {isThread || pendingHere.length > 0 || readerLayout === 'bubbles' ? (
             <div className={readerLayout === 'bubbles' ? styles.bubbles : styles.thread}>
               {/* Bubbles stay chronological — a chat reads oldest to newest. */}
+              {!(readerLayout === 'bubbles' || threadOrder === 'oldest') && pendingHere.map(renderPendingSend)}
               {(readerLayout === 'bubbles' || threadOrder === 'oldest' ? unified : [...unified].reverse()).map(item =>
                 renderThreadMessage(item, messagesAlwaysOpen || threadExpanded.has(item.id), readerLayout, unified),
               )}
+              {(readerLayout === 'bubbles' || threadOrder === 'oldest') && pendingHere.map(renderPendingSend)}
             </div>
           ) : (
             <div className={styles.readerBodyWrap}>
@@ -8844,6 +8926,7 @@ export default function DevMailPage() {
                           <strong>{replyBar === 'forward' ? 'Forward to' : 'Who gets this reply'}</strong>
                           <button type="button" className={styles.phoneSheetDone} onClick={() => setPhoneRecipsOpen(false)}>Done</button>
                         </div>
+                        {replyFromRow(inbound)}
                         <div className={styles.replyRecipRow}>
                           <span className={styles.replyRecipLabel}>To</span>
                           <ChipField chips={replyToList} onChange={next => { setReplyRecipsEdited(true); setReplyToList(next) }} placeholder="someone@example.com" suggest={suggestContacts} blocked={blockedMap} />
@@ -8878,7 +8961,9 @@ export default function DevMailPage() {
             ].filter(line => line !== null).join('\n')
             const hasBody = Boolean(quickReply.trim() || (replyHtmlDirty && replyHtml.trim()))
             const canSend = (hasBody || replyBar === 'forward') && (replyBar !== 'forward' || replyDraft.to.length > 0) && !quickSending
+            const replySender = choosesSender ? replySenderFor(inbound) : ''
             const recipSummary = [
+              replySender ? `From ${replySender}` : null,
               `To ${replyDraft.to.join(', ') || '—'}`,
               replyDraft.cc.length ? `Cc ${replyDraft.cc.length}` : null,
               replyDraft.bcc.length ? `Bcc ${replyDraft.bcc.length}` : null,
@@ -8932,6 +9017,7 @@ export default function DevMailPage() {
                 </div>
                 {replyRecipsOpen && (
                   <div className={styles.replyRecipsFields}>
+                    {replyFromRow(inbound)}
                     <div className={styles.replyRecipRow}>
                       <span className={styles.replyRecipLabel}>To</span>
                       <ChipField chips={replyToList} onChange={next => { setReplyRecipsEdited(true); setReplyToList(next) }} placeholder="someone@example.com" suggest={suggestContacts} blocked={blockedMap} />
@@ -9150,6 +9236,7 @@ export default function DevMailPage() {
         ? selectedSentConversation
         : [{ kind: 'sent' as const, id: selectedSent.id, date: selectedSent.createdAt, sent: selectedSent }]
       const sentIsThread = conversation.length > 1
+      const sentPending = pendingSendsIn(conversation)
       const sentLabels = selectedSent.labels ?? []
       const sentWakesAt = selectedSent.snoozedUntil ? Date.parse(selectedSent.snoozedUntil) : 0
       const sentSnoozed = sentWakesAt > Date.now()
@@ -9231,7 +9318,7 @@ export default function DevMailPage() {
               <div className={styles.readerDate}>
                 {isScheduled && selectedSent.scheduledAt
                   ? `sends ${new Date(selectedSent.scheduledAt).toLocaleString()}`
-                  : new Date(selectedSent.createdAt).toLocaleString()}
+                  : readerDate(selectedSent.createdAt, now)}
               </div>
             </div>
             {showFullHeaders && (
@@ -9507,11 +9594,13 @@ export default function DevMailPage() {
               </div>
             )
           })()}
-          {sentIsThread ? (
+          {sentIsThread || sentPending.length > 0 ? (
             <div className={readerLayout === 'bubbles' ? styles.bubbles : styles.thread}>
+              {!(readerLayout === 'bubbles' || threadOrder === 'oldest') && sentPending.map(renderPendingSend)}
               {(readerLayout === 'bubbles' || threadOrder === 'oldest' ? conversation : [...conversation].reverse()).map(item =>
                 renderThreadMessage(item, messagesAlwaysOpen || threadExpanded.has(item.id), readerLayout, conversation),
               )}
+              {(readerLayout === 'bubbles' || threadOrder === 'oldest') && sentPending.map(renderPendingSend)}
             </div>
           ) : (
           <div className={styles.readerBody}>
@@ -10565,7 +10654,7 @@ export default function DevMailPage() {
             data-compose-keep
           >
             {shown.map(({ entry, open }) => {
-              const title = entry.data.subject.trim() || 'New message'
+              const title = entry.data.subject.trim() || composeTitle(entry.data)
               return (
                 <div key={entry.key} className={`${styles.parkedCompose} ${open ? styles.parkedComposeOpen : ''}`}>
                   <div className={styles.composeHead} onClick={() => restoreParkedCompose(entry.key)}>
@@ -10630,7 +10719,7 @@ export default function DevMailPage() {
               className={styles.composeHead}
               onClick={composeMinimised ? () => setComposeMinimised(false) : undefined}
             >
-              <h2 className={styles.composeTitle}>{composeMinimised ? compose.subject.trim() || 'New message' : 'New message'}</h2>
+              <h2 className={styles.composeTitle}>{composeMinimised ? compose.subject.trim() || composeTitle(compose) : composeTitle(compose)}</h2>
               {!composeMinimised && (
                 <span className={styles.composeHint}>
                   drafts autosave<span className={styles.composeHintKeys}> · Esc to close</span>
@@ -10707,7 +10796,17 @@ export default function DevMailPage() {
                   onChange={event => setCompose(data => ({ ...data, fromName: event.target.value }))}
                   placeholder="Sender name"
                 />
-                <span className={styles.composeHint}>via {sendingAddress}</span>
+                {choosesSender ? (
+                  <MailSelect
+                    value={senderFor(draftMailbox)}
+                    options={sendFromOptions}
+                    ariaLabel="Send from mailbox"
+                    buttonClassName={styles.sendFromBtn}
+                    onChange={value => setDraftMailbox(value)}
+                  />
+                ) : (
+                  <span className={styles.composeHint}>via {sendingAddress}</span>
+                )}
               </div>
               <div className={styles.fieldRow}>
                 <span className={styles.fieldLabel}>To</span>

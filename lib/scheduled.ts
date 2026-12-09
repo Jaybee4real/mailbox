@@ -1,5 +1,5 @@
 import { BRAND } from '@/lib/brand'
-import { absoluteUrls } from '@/lib/email-html'
+import { absoluteUrls, htmlToPlainText } from '@/lib/email-html'
 import { BlockedRecipientsError } from '@/lib/blocked'
 import { randomUUID } from 'node:crypto'
 import { db, ensureMailSchema, recordContact, recordPixel, recordSentMeta, recordSentMessage } from '@/lib/mailbox'
@@ -37,6 +37,15 @@ export type ScheduledRow = {
   lastError: string | null
   delayed: boolean | null
   inReplyTo: string | null
+  preview: string
+}
+
+const QUOTE_START = /(?:^|\n)\s*(?:On .{4,160}? wrote:|-{5,}\s*Forwarded message)/
+
+export function sendPreview(payload: Pick<SendPayload, 'html' | 'text'> | undefined): string {
+  const plain = payload?.text?.trim() ? payload.text : htmlToPlainText(payload?.html ?? '')
+  const head = plain.split(QUOTE_START)[0] ?? ''
+  return head.replace(/\s+/g, ' ').trim().slice(0, 200)
 }
 
 const parse = (value: unknown): ScheduledSend | null => {
@@ -75,6 +84,7 @@ export async function listScheduled(owner: string | null): Promise<ScheduledRow[
       lastError: row.last_error == null ? null : String(row.last_error),
       delayed: typeof send?.delayed === 'boolean' ? send.delayed : null,
       inReplyTo: send?.inReplyTo ?? null,
+      preview: sendPreview(send?.payload),
     }
   })
 }

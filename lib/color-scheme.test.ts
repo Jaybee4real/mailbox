@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { adaptiveEmail, designsForDark, nestsAdaptive, pinColorScheme, unwrapAdaptive } from './color-scheme.ts'
+import { adaptiveEmail, designedForLight, designsForDark, nestsAdaptive, pinColorScheme, unwrapAdaptive } from './color-scheme.ts'
 
 const ruleFor = (html: string, element: RegExp) => {
   const name = html.match(element)?.[1]
@@ -65,3 +65,9 @@ const gmailForward = adaptiveEmail('<p style="color:#030712">Note</p><html><head
 assert.match(gmailForward, /^<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme"/, 'the scheme block sits at the top, not inside the carried document')
 assert.ok(gmailForward.includes('<style>.x{margin:0}</style></head>'), 'the carried head joins ours')
 assert.equal((gmailForward.match(/<html|<body/g) ?? []).length, 2, 'one document wraps the whole message')
+
+assert.equal(designedForLight('<div dir="ltr">Hello<br><blockquote style="border-left:1px solid #ccc">old</blockquote></div>'), false, 'plain mail can be recoloured for dark')
+assert.equal(designedForLight('<div style="color:#030712;background:#ffffff">Hi</div>'), false, 'a white surface is no design')
+assert.equal(designedForLight('<table bgcolor="#1a73e8"><tr><td>Sale</td></tr></table>'), true, 'a coloured surface keeps its light design')
+assert.equal(designedForLight('<td style="background-image:url(https://x/y.png)">x</td>'), true, 'a background picture keeps its light design')
+assert.equal(designedForLight('<style>.a{background:#000}</style><p>Hi</p>'), false, 'stylesheet rules are not surfaces')
