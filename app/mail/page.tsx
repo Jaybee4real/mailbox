@@ -153,12 +153,21 @@ const followInCompose = (element: HTMLElement, duration: number) => {
 
 const composeFloor = (panel: HTMLElement, scale: number): number => {
   const body = panel.querySelector<HTMLElement>(`.${styles.composeBody}`)
-  const toolbar = body?.querySelector<HTMLElement>(`.${styles.rteToolbar}`)
-  const editor = toolbar?.parentElement
-  if (!body || !toolbar || !editor) return COMPOSE_MIN_H
-  const editorTop = (editor.getBoundingClientRect().top - body.getBoundingClientRect().top) / scale + body.scrollTop
-  return Math.max(COMPOSE_MIN_H, Math.ceil(panel.offsetHeight - body.clientHeight + editorTop + toolbar.offsetHeight + COMPOSE_TYPING_MIN))
+  const content = body?.querySelector<HTMLElement>(`.${styles.rteContent}`)
+  if (!body || !content) return COMPOSE_MIN_H
+  const bodyTop = body.getBoundingClientRect().top
+  const inBody = (element: Element, edge: 'top' | 'bottom') => (element.getBoundingClientRect()[edge] - bodyTop) / scale + body.scrollTop
+  const growth = Math.max(0, content.offsetHeight - COMPOSE_TYPING_MIN)
+  let needed = inBody(content, 'top') + COMPOSE_TYPING_MIN
+  const openQuote = body.querySelector<HTMLElement>(`details.${styles.composeQuote}[open] .${styles.composeQuoteFrame}`)
+  for (const element of body.querySelectorAll(`.${styles.composeQuoteLabel}, .${styles.composeSignatureBar}, .${styles.attachTrayHead}`)) {
+    const afterQuote = openQuote && openQuote.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING
+    needed = Math.max(needed, inBody(element, 'bottom') - growth - (afterQuote ? openQuote.offsetHeight : 0) + 8)
+  }
+  const ceiling = Math.round(window.innerHeight / scale) - 48
+  return Math.min(ceiling, Math.max(COMPOSE_MIN_H, Math.ceil(panel.offsetHeight - body.clientHeight + needed)))
 }
+
 const LS_LAYOUT_KEY = LS('layout')
 const ROLE_OPTIONS = [
   { value: 'member', label: 'Member' },
@@ -2057,6 +2066,23 @@ export default function DevMailPage() {
     const signature = composeRef.current?.querySelector<HTMLElement>(`.${styles.composeSignature}`)
     if (opened && signature) followInCompose(signature, SIGNATURE_GROW_MS)
   }, [sigExpanded])
+
+  useLayoutEffect(() => {
+    if (!composeOpen || composeMinimised || composeExpanded || composeFull || isPhone || !composeSize) return
+    let frame = 0
+    let tries = 0
+    const check = () => {
+      const panel = composeRef.current
+      if (!panel?.querySelector(`.${styles.rteContent}`)) {
+        if (tries++ < 60) frame = requestAnimationFrame(check)
+        return
+      }
+      const floor = composeFloor(panel, panel.getBoundingClientRect().height / panel.offsetHeight || 1)
+      if (composeSize.height < floor) setComposeSize({ ...composeSize, height: floor })
+    }
+    check()
+    return () => cancelAnimationFrame(frame)
+  }, [composeOpen, composeMinimised, composeExpanded, composeFull, isPhone, composeSize, compose.quoteHtml, compose.useSignature, attachments.length])
 
   const [quickSending, setQuickSending] = useState(false)
   const [replyMode, setReplyMode] = useState<ReplyMode>('write')
@@ -9720,7 +9746,7 @@ export default function DevMailPage() {
     <div
       key="active-compose"
       ref={composeRef}
-      className={`${styles.compose} ${composeInRow ? styles.composeInRow : ''} ${composeExpanded && !composeMinimised ? styles.composeExpanded : ''} ${composeFull && !composeMinimised ? styles.composeFull : ''} ${composeMinimised ? styles.composeMin : ''}`}
+      className={`${styles.compose} ${composeSize ? styles.composeSized : ''} ${composeInRow ? styles.composeInRow : ''} ${composeExpanded && !composeMinimised ? styles.composeExpanded : ''} ${composeFull && !composeMinimised ? styles.composeFull : ''} ${composeMinimised ? styles.composeMin : ''}`}
       role="region"
       aria-label="Compose email"
       data-composing
