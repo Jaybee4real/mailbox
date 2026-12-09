@@ -1,3 +1,9 @@
+/** The row id of a further mailbox's copy of one delivery. */
+export const copyId = (emailId: string, owner: string) => `${emailId}~${owner}`
+
+/** The provider's own id for a stored row, whichever mailbox's copy it is. */
+export const providerEmailId = (rowId: string) => rowId.split('~')[0]
+
 export function normalizeSubject(subject: string): string {
   return subject
     .replace(/^\s*((re|fwd?|fw)\s*:\s*)+/i, '')

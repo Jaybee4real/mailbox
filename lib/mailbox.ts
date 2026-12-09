@@ -1198,6 +1198,10 @@ export async function listThreads(
   const outer = [filterClause, listShowSql(show), cursorClause].filter(Boolean).join(' AND ')
   const rows = owner === null
     ? await tagged(db(), `
+        SELECT page.*, (
+          SELECT COUNT(DISTINCT CASE WHEN instr(m.id, '~') > 0 THEN substr(m.id, 1, instr(m.id, '~') - 1) ELSE m.id END)
+          FROM mail_inbox m WHERE m.thread_id = page.thread_id
+        ) AS message_count FROM (
         SELECT * FROM (
           SELECT thread_id, subject, MIN(first_at) AS first_at, MAX(latest_at) AS latest_at, latest_id,
             SUM(count) AS count, SUM(unread_count) AS unread_count, SUM(starred_count) AS starred_count,
@@ -1208,7 +1212,9 @@ export async function listThreads(
           GROUP BY thread_id
           HAVING ${predicate}
         ) t${outer ? ` WHERE ${outer}` : ''}
-        ORDER BY latest_at DESC, thread_id DESC LIMIT ?`,
+        ORDER BY latest_at DESC, thread_id DESC LIMIT ?
+        ) page
+        ORDER BY latest_at DESC, thread_id DESC`,
         [...folderArgs, ...filterArgs, ...cursorArgs, limit])
     : await tagged(db(), `
         SELECT thread_id, subject, first_at, latest_at, latest_id, count, unread_count, starred_count,
@@ -1225,7 +1231,7 @@ export async function listThreads(
     firstAt: String(row.first_at),
     latestAt: String(row.latest_at),
     latestId: row.latest_id == null ? null : String(row.latest_id),
-    count: Number(row.count ?? 0),
+    count: Number(row.message_count ?? row.count ?? 0),
     unreadCount: Number(row.unread_count ?? 0),
     starredCount: Number(row.starred_count ?? 0),
     inboxCount: Number(row.inbox_count ?? 0),

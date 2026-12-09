@@ -63,7 +63,7 @@ import qrcode from 'qrcode-generator'
 import Ticker, { TICKER_SPOTS, tickerDefault, tickerSettingsFrom, type TickerSettings, type TickerSpot } from './Ticker'
 import { splitQuotedTail, splitQuotedText } from './quoted'
 import { ATTACH_TOTAL_LIMIT_BYTES, carriedBytes, isEmbedded, overAttachmentTotal, referencedCids, resolveInlineImages } from '@/lib/attachments'
-import { applyThreadFlagDeltas, applyThreadMove, normalizeSubject, sesLocalPart } from '@/lib/threads'
+import { applyThreadFlagDeltas, applyThreadMove, normalizeSubject, providerEmailId, sesLocalPart } from '@/lib/threads'
 import { matchesInboxFilters, normalizeInboxFilters, type InboxFilter, type ListShow } from '@/lib/inbox-filters'
 import { FIRST_MESSAGE_REASON, isLookalikeReason } from '@/lib/risk'
 import { defaultSignature, fillSignature } from '@/lib/default-signature'
@@ -1332,7 +1332,7 @@ function computeThreadKeys(emails: InboundEmail[]): Map<string, string> {
     }
   }
   const keys = new Map<string, string>()
-  emails.forEach(email => keys.set(email.id, email.threadId ? `thread:${(email.owner ?? '').toLowerCase()}|${email.threadId}` : find(email.id)))
+  emails.forEach(email => keys.set(email.id, email.threadId ? `thread:${email.threadId}` : find(email.id)))
   return keys
 }
 
@@ -4086,7 +4086,7 @@ export default function DevMailPage() {
     [folder],
   )
 
-  const threadMembers = useCallback(
+  const threadCopies = useCallback(
     (id: string): InboundEmail[] => {
       const key = threadKeys.get(id)
       if (!key) return inboxEmails.filter(entry => entry.id === id)
@@ -4097,8 +4097,28 @@ export default function DevMailPage() {
     [inboxEmails, threadKeys],
   )
 
-  // An action on a thread applies to every message in it, not just the representative.
-  const threadIds = useCallback((id: string): string[] => threadMembers(id).map(member => member.id), [threadMembers])
+  const threadMembers = useCallback(
+    (id: string): InboundEmail[] => {
+      const copies = threadCopies(id)
+      const anchorOwner = (inboxEmails.find(entry => entry.id === id)?.owner ?? '').toLowerCase()
+      const shown = new Map<string, InboundEmail>()
+      for (const copy of copies) {
+        const message = providerEmailId(copy.id)
+        if (!shown.has(message) || (copy.owner ?? '').toLowerCase() === anchorOwner) shown.set(message, copy)
+      }
+      return [...shown.values()]
+    },
+    [threadCopies, inboxEmails],
+  )
+
+  const messageCopies = useCallback(
+    (message: InboundEmail): InboundEmail[] =>
+      threadCopies(message.id).filter(copy => providerEmailId(copy.id) === providerEmailId(message.id)),
+    [threadCopies],
+  )
+
+  // An action on a thread applies to every message in it, and to every mailbox's copy of each.
+  const threadIds = useCallback((id: string): string[] => threadCopies(id).map(member => member.id), [threadCopies])
   useEffect(() => { threadIdsRef.current = threadIds }, [threadIds])
 
   const threadSentMembers = useCallback(
@@ -4344,7 +4364,7 @@ export default function DevMailPage() {
               : members.some(member => member.risk === 'suspicious')
                 ? 'suspicious'
                 : 'clean',
-          threadCount: members.length,
+          threadCount: new Set(members.map(member => providerEmailId(member.id))).size,
           latestAt: new Date(latest.receivedAt).getTime(),
           labels: Array.from(new Set(members.flatMap(member => member.labels))),
         }
@@ -4672,10 +4692,11 @@ export default function DevMailPage() {
     if (!listHidden) setSelectedId(null)
   }
 
-  const openThread = async (threadId: string, latestId: string) => {
+  const openThread = async (threadId: string, latestId: string, unread = false) => {
     setOpenFailed(null)
     prefetchBody(latestId)
-    if (!inboxEmails.some(entry => entry.id === latestId)) {
+    const unreadHidden = unread && !threadCopies(latestId).some(entry => !entry.read)
+    if (unreadHidden || !inboxEmails.some(entry => entry.id === latestId)) {
       const seq = ++openSeq.current
       setThreadOpening(threadId)
       setReaderOpenMobile(true)
@@ -4704,6 +4725,9 @@ export default function DevMailPage() {
             const seen = new Set(current.map(entry => entry.id))
             return [...current, ...fresh.filter(entry => !seen.has(entry.id))]
           })
+          const knownUnread = new Set(threadCopies(latestId).filter(entry => !entry.read).map(entry => entry.id))
+          const unreadFresh = fresh.filter(entry => !entry.read && !knownUnread.has(entry.id)).map(entry => entry.id)
+          if (unreadFresh.length) setInboundFlag(unreadFresh, { read: true })
         } else {
           return failed(data?.error || describeHttp(response.status))
         }
@@ -4739,7 +4763,7 @@ export default function DevMailPage() {
     else if (composeOpen && !composeHasRoom()) setComposeMinimised(true)
     setSelectedId(id)
     setReaderOpenMobile(true)
-    const unreadIds = threadMembers(id).filter(member => !member.read).map(member => member.id)
+    const unreadIds = threadCopies(id).filter(member => !member.read).map(member => member.id)
     if (unreadIds.length) {
       setInboundFlag(unreadIds, { read: true })
     }
@@ -7776,7 +7800,8 @@ export default function DevMailPage() {
 
   const toggleThreadMsg = (message: InboundEmail) => {
     const isOpen = threadExpanded.has(message.id)
-    if (!isOpen && !message.read) setInboundFlag([message.id], { read: true })
+    const unreadCopies = messageCopies(message).filter(copy => !copy.read)
+    if (!isOpen && unreadCopies.length) setInboundFlag(unreadCopies.map(copy => copy.id), { read: true })
     setThreadExpanded(isOpen ? new Set() : new Set([message.id]))
   }
 
@@ -8429,7 +8454,7 @@ export default function DevMailPage() {
         icon: ICONS.trash,
         danger: true,
         onSelect: () =>
-          item.kind === 'sent' ? setSentFlag([item.sent.id], { trashed: true }) : setInboundFlag([item.inbound.id], { trashed: true }),
+          item.kind === 'sent' ? setSentFlag([item.sent.id], { trashed: true }) : setInboundFlag(messageCopies(item.inbound).map(copy => copy.id), { trashed: true }),
       },
     ]
     return (
@@ -10654,7 +10679,7 @@ export default function DevMailPage() {
                   if (item.kind === 'draft') {
                     openDraft(item.id)
                   } else if (item.kind === 'inbound') {
-                    if ('threadId' in item && item.threadId) void openThread(item.threadId, item.id)
+                    if ('threadId' in item && item.threadId) void openThread(item.threadId, item.id, item.unread)
                     else openInbound(item.id)
                   } else {
                     cancelThreadOpen()

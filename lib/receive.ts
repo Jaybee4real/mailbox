@@ -8,12 +8,7 @@ import { archiveAddress, sendMail } from '@/lib/mail-provider'
 import { MAIL_FROM, SHARED_INBOX } from '@/lib/scope'
 import { velaApiBase, velaApiKey } from '@/lib/vela-config'
 import { storeThumbnail, wantsThumbnail } from '@/lib/thumbnail'
-
-/** The row id of a further mailbox's copy of one delivery. */
-export const copyId = (emailId: string, owner: string) => `${emailId}~${owner}`
-
-/** The provider's own id for a stored row, whichever mailbox's copy it is. */
-export const providerEmailId = (rowId: string) => rowId.split('~')[0]
+import { copyId } from '@/lib/threads'
 
 /** Every accessor an inbound email was delivered to, in order, else the shared inbox. */
 export async function attributeOwners(recipients: string[]): Promise<string[]> {

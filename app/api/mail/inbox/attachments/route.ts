@@ -3,7 +3,7 @@ import { mailAuthGuard, resolveAccount } from '@/lib/dev-auth'
 import { getInboundAttachments, resolveInboundBody, setInboundAttachments } from '@/lib/mailbox'
 import { isEmbedded, referencedCids } from '@/lib/attachments'
 import { mayReadInbound } from '@/lib/sent-access'
-import { providerEmailId } from '@/lib/receive'
+import { providerEmailId } from '@/lib/threads'
 import { velaApiBase, velaApiKey } from '@/lib/vela'
 
 export const runtime = 'nodejs'
