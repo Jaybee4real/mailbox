@@ -79,6 +79,7 @@ import { readDeepLink, spacedCode, type DeepLink } from '@/lib/deep-links'
 import { startProductAnalytics } from '@/lib/monitoring.client'
 import { parseAddress, replyAllFor, replyFor } from './recipients'
 import { quoteDate, quoteSender, readerDate, senderLabel } from './mail-format'
+import { SHORTCUT_SHEET, resolveShortcut, type Chord, type ShortcutAction } from './shortcuts'
 import LinkSettings, { defaultLinkSettings, linkSettingsFromShare, linkSettingsPayload, linkSummary, linkTerms, type LinkSettingsValue } from './LinkSettings'
 import { shareGate, type ShareAccess } from '@/lib/share-policy'
 
@@ -125,6 +126,7 @@ const SCALE_MAX = 140
 const LIST_W_MIN = 280
 const LIST_W_MAX = 720
 const LIST_W_DEFAULT = 400
+const LIST_IDLE_SHARE = 0.7
 const LIST_EASE_MS = 460
 const LS_COMPOSE_SIZE_KEY = LS('compose_size')
 const COMPOSE_MIN_W = 480
@@ -510,6 +512,7 @@ type MailSettings = {
   mobile: string
   replyAllDefault: boolean
   subjectPrefixes?: boolean
+  keyboardShortcuts?: boolean
   replyStyle: 'panel' | 'mini'
   /** Whether a message in a conversation folds away, or stays open so the thread reads straight through. */
   threadMessages?: 'collapsible' | 'open'
@@ -520,6 +523,13 @@ type MailSettings = {
   defaultFont: BaseFont
   prefs?: { theme?: ThemePref; accent?: string; themeCustom?: ThemeCustom; layout?: 'list' | 'bubbles' }
   inboxFilters?: InboxFilter[]
+}
+
+const flagUndoLabel = (flags: { read?: boolean; starred?: boolean; archived?: boolean; trashed?: boolean }): string => {
+  if (flags.trashed !== undefined) return flags.trashed ? 'Moved to Trash' : 'Restored from Trash'
+  if (flags.archived !== undefined) return flags.archived ? 'Archived' : 'Moved to the inbox'
+  if (flags.starred !== undefined) return flags.starred ? 'Starred' : 'Unstarred'
+  return flags.read ? 'Marked as read' : 'Marked as unread'
 }
 
 const EMAIL_SHAPE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/
@@ -1479,6 +1489,12 @@ function ChipField({
   const [suggestions, setSuggestions] = useState<Array<{ email: string; name: string | null }>>([])
   const [highlight, setHighlight] = useState(0)
   const queryRef = useRef(0)
+  const inputRef = useRef<HTMLInputElement>(null)
+  // Chrome offers its own saved entries for a field it has seen under the same name, and
+  // ignores autocomplete="off" doing it; a name it has never seen has nothing to offer.
+  useEffect(() => {
+    inputRef.current?.setAttribute('name', `recipient-${Math.random().toString(36).slice(2, 10)}`)
+  }, [])
 
   const commit = (raw: string) => {
     const parts = raw.split(/[,;\s]+/).map(part => part.trim()).filter(Boolean)
@@ -1534,8 +1550,9 @@ function ChipField({
       <span className={styles.chipInputWrap}>
         <input
           value={text}
+          ref={inputRef}
           placeholder={chips.length ? '' : placeholder}
-          name="vela-recipient-search"
+          data-recipient-field
           autoComplete="vela-recipient"
           autoCorrect="off"
           autoCapitalize="off"
@@ -1821,7 +1838,7 @@ export default function DevMailPage() {
       const saved = Number(localStorage.getItem(LS_LIST_W_KEY))
       if (saved >= LIST_W_MIN && saved <= LIST_W_MAX) setListWidth(saved)
       const savedIdle = Number(localStorage.getItem(LS_LIST_IDLE_W_KEY))
-      if (savedIdle >= LIST_W_MIN && savedIdle <= LIST_W_MAX) setIdleListWidth(savedIdle)
+      if (savedIdle >= LIST_W_MIN) setIdleListWidth(savedIdle)
     } catch {}
   }, [])
   const [composeSize, setComposeSize] = useState<{ width: number; height: number } | null>(null)
@@ -1876,9 +1893,11 @@ export default function DevMailPage() {
     const rect = pane.getBoundingClientRect()
     const idle = listWidened()
     const setWidth = idle ? setIdleListWidth : setListWidth
+    const panesRight = pane.parentElement?.getBoundingClientRect().right ?? window.innerWidth
+    const widest = idle ? Math.max(LIST_W_MAX, Math.round((panesRight - rect.left) * LIST_IDLE_SHARE)) : LIST_W_MAX
     let width = Math.round(rect.width)
     const move = (moveEvent: PointerEvent) => {
-      width = Math.min(LIST_W_MAX, Math.max(LIST_W_MIN, Math.round(moveEvent.clientX - rect.left)))
+      width = Math.min(widest, Math.max(LIST_W_MIN, Math.round(moveEvent.clientX - rect.left)))
       setWidth(width)
     }
     const stop = () => {
@@ -2151,6 +2170,17 @@ export default function DevMailPage() {
 
   const [undo, setUndo] = useState<{ id: string; sendAt: number; snapshot: ComposeData; attachments: Attachment[] } | null>(null)
   const [sentFlash, setSentFlash] = useState('')
+  const [lastUndo, setLastUndo] = useState<{ label: string; revert: () => void; toast: boolean } | null>(null)
+  const undoingRef = useRef(false)
+  const rememberUndo = useCallback((label: string, revert: () => void, toast = true) => {
+    if (undoingRef.current) return
+    setLastUndo({ label, revert, toast })
+  }, [])
+  useEffect(() => {
+    if (!lastUndo?.toast) return
+    const timer = window.setTimeout(() => setLastUndo(current => (current === lastUndo ? { ...current, toast: false } : current)), 8000)
+    return () => window.clearTimeout(timer)
+  }, [lastUndo])
   const [now, setNow] = useState(() => Date.now())
 
   const fileRef = useRef<HTMLInputElement>(null)
@@ -3180,9 +3210,12 @@ export default function DevMailPage() {
   const labelWrapRef = useRef<HTMLSpanElement>(null)
   useOutsideClose(snoozeMenuOpen, () => setSnoozeMenuOpen(false), [snoozeWrapRef])
   useOutsideClose(labelMenuOpen, () => setLabelMenuOpen(false), [labelWrapRef])
+  const applySnoozeRef = useRef<(threadId: string | null, until: Date | null) => void>(() => {})
   const applySnooze = useCallback(
     (threadId: string | null, until: Date | null) => {
       if (!threadId) return
+      const previous = threads.find(thread => thread.threadId === threadId)?.snoozedUntil ?? null
+      rememberUndo(until ? 'Snoozed' : 'Woken up', () => applySnoozeRef.current(threadId, previous ? new Date(previous) : null))
       setSnoozeMenuOpen(false)
       moveThread(threadId, thread => ({ ...thread, snoozedUntil: until ? until.toISOString() : null }))
       setSelectedId(null)
@@ -3195,8 +3228,9 @@ export default function DevMailPage() {
         .then(() => loadCounts(true))
         .catch(() => {})
     },
-    [apiHeaders, loadCounts, moveThread],
+    [apiHeaders, loadCounts, moveThread, threads, rememberUndo],
   )
+  useEffect(() => { applySnoozeRef.current = applySnooze }, [applySnooze])
 
   const SWIPE_COMMIT = 96
   const [swipe, setSwipe] = useState<{ id: string; dx: number; top: number; height: number } | null>(null)
@@ -4749,9 +4783,18 @@ export default function DevMailPage() {
     [apiHeaders, loadThreads],
   )
 
+  const inboxEmailsRef = useRef(inboxEmails)
+  const sentEmailsRef = useRef(sentEmails)
+  useEffect(() => {
+    inboxEmailsRef.current = inboxEmails
+    sentEmailsRef.current = sentEmails
+  }, [inboxEmails, sentEmails])
+  const markSpamRef = useRef<(ids: string[], spam: boolean) => Promise<void>>(async () => {})
+
   const markSpam = useCallback(
     async (ids: string[], spam: boolean) => {
       if (!ids.length) return
+      rememberUndo(spam ? 'Marked as spam' : 'Moved back to the inbox', () => void markSpamRef.current(ids, !spam), false)
       setInboxEmails(list => list.map(entry => (ids.includes(entry.id) ? { ...entry, spam } : entry)))
       setSelectedId(null)
       setSelectedBulk(new Set())
@@ -4771,11 +4814,27 @@ export default function DevMailPage() {
       loadThreads()
       loadCounts(true)
     },
-    [apiHeaders],
+    [apiHeaders, rememberUndo],
   )
+  useEffect(() => { markSpamRef.current = markSpam }, [markSpam])
 
   const setInboundFlag = useCallback(
     (ids: string[], flags: Partial<Pick<InboundEmail, 'read' | 'starred' | 'archived' | 'trashed'>>) => {
+      if (flags.archived !== undefined || flags.trashed !== undefined || flags.starred !== undefined || flags.read === false) {
+        const before = inboxEmailsRef.current.filter(entry => ids.includes(entry.id))
+        const keys = Object.keys(flags) as Array<keyof typeof flags>
+        rememberUndo(flagUndoLabel(flags), () => {
+          const groups = new Map<string, { ids: string[]; flags: typeof flags }>()
+          for (const entry of before) {
+            const restore = Object.fromEntries(keys.map(key => [key, entry[key]])) as typeof flags
+            const groupKey = JSON.stringify(restore)
+            const group = groups.get(groupKey)
+            if (group) group.ids.push(entry.id)
+            else groups.set(groupKey, { ids: [entry.id], flags: restore })
+          }
+          groups.forEach(group => setInboundFlagRef.current(group.ids, group.flags))
+        }, flags.starred === undefined)
+      }
       if (flags.read === true) ids.forEach(id => pendingRead.current.add(id))
       // Adjust the badge here rather than re-counting: a full count reads the whole
       // mailbox, and the figure has to move the moment a message is opened.
@@ -4808,7 +4867,7 @@ export default function DevMailPage() {
           if (flags.starred !== undefined || (flags.read !== undefined && showFilteredRef.current)) loadCounts(true)
         })
     },
-    [apiHeaders, setThreads],
+    [apiHeaders, setThreads, rememberUndo],
   )
 
   /**
@@ -4822,6 +4881,8 @@ export default function DevMailPage() {
         setInboundFlag(threadIds(id), flags)
         return
       }
+      const inverse = Object.fromEntries(Object.entries(flags).map(([key, value]) => [key, !value]))
+      rememberUndo(flagUndoLabel(flags), () => swipeCommitRef.current(id, threadId, inverse))
       setInboxEmails(list =>
         list.map(entry => (threadKeys.get(entry.id) === threadKeys.get(id) ? { ...entry, ...flags } : entry)),
       )
@@ -4834,7 +4895,7 @@ export default function DevMailPage() {
         .then(() => loadCounts(true))
         .catch(() => {})
     },
-    [apiHeaders, setInboundFlag, threadIds, threadKeys, loadCounts, moveThread],
+    [apiHeaders, setInboundFlag, threadIds, threadKeys, loadCounts, moveThread, rememberUndo],
   )
   /**
    * The row carries the newest message's id, but the star belongs to the conversation —
@@ -4873,6 +4934,8 @@ export default function DevMailPage() {
   useEffect(() => { swipeCommitRef.current = commitRowFlags }, [commitRowFlags])
   useEffect(() => { setInboundFlagRef.current = setInboundFlag }, [setInboundFlag])
 
+  const setSentFlagRef = useRef<(ids: string[], flags: Partial<Pick<SentEmail, 'starred' | 'archived' | 'trashed' | 'unread' | 'snoozedUntil'>>) => void>(() => {})
+
   const isSentId = useCallback(
     (id: string) => sentEmails.some(entry => entry.id === id) || Boolean(sentSearchResults?.some(entry => entry.id === id)),
     [sentEmails, sentSearchResults],
@@ -4890,6 +4953,17 @@ export default function DevMailPage() {
 
   const setSentFlag = useCallback(
     (ids: string[], flags: Partial<Pick<SentEmail, 'starred' | 'archived' | 'trashed' | 'unread' | 'labels' | 'snoozedUntil'>>) => {
+      const undoable =
+        flags.archived !== undefined || flags.trashed !== undefined || flags.starred !== undefined || flags.snoozedUntil !== undefined || flags.unread === true
+      if (undoable && flags.labels === undefined) {
+        const before = sentEmailsRef.current.filter(entry => ids.includes(entry.id))
+        const keys = Object.keys(flags) as Array<'starred' | 'archived' | 'trashed' | 'unread' | 'snoozedUntil'>
+        const label = flags.snoozedUntil !== undefined ? (flags.snoozedUntil ? 'Snoozed' : 'Woken up') : flagUndoLabel({ ...flags, read: flags.unread ? false : undefined })
+        rememberUndo(label, () =>
+          before.forEach(entry =>
+            setSentFlagRef.current([entry.id], Object.fromEntries(keys.map(key => [key, entry[key] ?? (key === 'snoozedUntil' ? null : false)]))),
+          ), flags.starred === undefined)
+      }
       setSentEmails(list => list.map(entry => (ids.includes(entry.id) ? { ...entry, ...flags } : entry)))
       setSentSearchResults(results => (results ? results.map(entry => (ids.includes(entry.id) ? { ...entry, ...flags } : entry)) : results))
       fetch('/api/mail/emails', {
@@ -4898,8 +4972,9 @@ export default function DevMailPage() {
         body: JSON.stringify({ ids, ...flags }),
       }).catch(() => {})
     },
-    [apiHeaders],
+    [apiHeaders, rememberUndo],
   )
+  useEffect(() => { setSentFlagRef.current = setSentFlag }, [setSentFlag])
 
   useEffect(() => {
     if (!selectedSent?.unread) return
@@ -5353,7 +5428,7 @@ export default function DevMailPage() {
     const fallback = selectedInbound?.owner || (mailbox !== 'all' ? mailbox : account?.address) || undefined
     setDraftMailbox(mailboxAll ? (existing?.mailbox ?? fallback)?.toLowerCase() : undefined)
     setComposeOpen(true)
-    const field = data?.to?.length ? '.ProseMirror' : 'input[name="vela-recipient-search"]'
+    const field = data?.to?.length ? '.ProseMirror' : 'input[data-recipient-field]'
     window.setTimeout(() => composeRef.current?.querySelector<HTMLElement>(field)?.focus(), 80)
   }
 
@@ -6729,12 +6804,235 @@ export default function DevMailPage() {
     else setSelectedId(next.id)
   }
 
+  const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const modKey = typeof navigator !== 'undefined' && !/Mac|iPhone|iPad/.test(navigator.platform) ? 'Ctrl' : '⌘'
+  const chordRef = useRef<{ chord: Chord; at: number } | null>(null)
+
+  const goToFolder = (key: Folder) => {
+    cancelThreadOpen()
+    setFolder(key)
+    setSelectedId(null)
+    setReaderOpenMobile(false)
+    setRailOpen(false)
+    setSelectedBulk(new Set())
+  }
+
+  const runUndo = (): boolean => {
+    if (undo) {
+      void undoSend()
+      return true
+    }
+    if (!lastUndo) return false
+    undoingRef.current = true
+    try {
+      lastUndo.revert()
+    } finally {
+      undoingRef.current = false
+    }
+    setLastUndo(null)
+    setSentFlash('Undone')
+    window.setTimeout(() => setSentFlash(''), 2500)
+    return true
+  }
+
+  const stepMessage = (direction: 1 | -1) => {
+    const heads = Array.from(document.querySelectorAll<HTMLElement>(`.${styles.threadMsgHead}`))
+    if (!heads.length) return
+    const current = heads.findIndex(head => head.contains(document.activeElement))
+    const index = current < 0 ? (direction === 1 ? 0 : heads.length - 1) : Math.min(heads.length - 1, Math.max(0, current + direction))
+    const head = heads[index]
+    if (!head.hasAttribute('tabindex')) head.tabIndex = -1
+    head.focus({ preventScroll: true })
+    head.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  }
+
+  const flagOpenOrSelected = (flags: { read?: boolean; starred?: boolean; archived?: boolean; trashed?: boolean }) => {
+    if (selectedBulk.size) {
+      bulkFlag(flags)
+      return
+    }
+    if (selectedInbound) {
+      setInboundFlag(threadIds(selectedInbound.id), flags)
+      return
+    }
+    if (!selectedSent) return
+    const sentFlags: Partial<Pick<SentEmail, 'starred' | 'archived' | 'trashed' | 'unread'>> = {}
+    if (flags.starred !== undefined) sentFlags.starred = flags.starred
+    if (flags.archived !== undefined) sentFlags.archived = flags.archived
+    if (flags.trashed !== undefined) sentFlags.trashed = flags.trashed
+    if (flags.read !== undefined) sentFlags.unread = !flags.read
+    setSentFlag(sentGroupIds(selectedSent.id), sentFlags)
+  }
+
+  const leaveConversation = () => {
+    setSelectedId(null)
+    setReaderOpenMobile(false)
+  }
+
+  const selectWhere = (keep: (item: (typeof listItems)[number]) => boolean) =>
+    setSelectedBulk(new Set(listItems.filter(keep).map(item => item.id)))
+
+  const focusCopyField = (index: number) => {
+    setCcAuto(false)
+    setShowCcBcc(true)
+    window.setTimeout(() => ccRowsRef.current?.querySelectorAll<HTMLInputElement>('input[data-recipient-field]')[index]?.focus(), 60)
+  }
+
+  const runShortcut = (action: ShortcutAction, event: KeyboardEvent): boolean => {
+    const current = selectedInbound ?? selectedSent
+    switch (action) {
+      case 'compose':
+        pressCompose()
+        return true
+      case 'search':
+        document.querySelector<HTMLInputElement>(`.${styles.search} input`)?.focus()
+        return true
+      case 'next':
+        moveSelection(1)
+        return true
+      case 'previous':
+        moveSelection(-1)
+        return true
+      case 'open':
+        if (event.key === 'Enter' && event.target !== document.body) return false
+        if (!selectedId) moveSelection(1)
+        else if (inboxFolder && !selectedInbound) openInbound(selectedId)
+        return true
+      case 'backToList':
+        closeReader()
+        return true
+      case 'nextMessage':
+        stepMessage(1)
+        return true
+      case 'previousMessage':
+        stepMessage(-1)
+        return true
+      case 'reply':
+      case 'replyAll':
+      case 'forward': {
+        const kind = action === 'reply' ? 'reply' : action === 'replyAll' ? 'all' : 'forward'
+        if (selectedInbound) startReply(selectedInbound, kind)
+        else if (selectedSent && kind === 'forward') forwardSentMessage(selectedSent)
+        else if (selectedSent) replyToSent(selectedSent, selectedDetail, kind === 'all' || settings.replyAllDefault)
+        else return false
+        return true
+      }
+      case 'star': {
+        if (selectedBulk.size) {
+          flagOpenOrSelected({ starred: listItems.some(item => selectedBulk.has(item.id) && !item.starred) })
+          return true
+        }
+        if (!current) return false
+        flagOpenOrSelected({ starred: !current.starred })
+        return true
+      }
+      case 'archive':
+        if (folder === 'trash' || (!current && !selectedBulk.size)) return false
+        flagOpenOrSelected({ archived: folder !== 'archived' })
+        leaveConversation()
+        return true
+      case 'delete':
+        if (!current && !selectedBulk.size) return false
+        flagOpenOrSelected({ trashed: folder !== 'trash' })
+        leaveConversation()
+        return true
+      case 'spam': {
+        const ids = selectedBulk.size ? Array.from(selectedBulk) : selectedInbound ? threadIds(selectedInbound.id) : []
+        if (!ids.length) return false
+        void markSpam(ids, folder !== 'spam')
+        return true
+      }
+      case 'markRead':
+      case 'markUnread': {
+        if (!current && !selectedBulk.size) return false
+        const read = action === 'markRead'
+        flagOpenOrSelected({ read })
+        if (read && selectedInbound && !selectedBulk.size) {
+          rememberUndo('Marked as read', () => setInboundFlagRef.current(threadIds(selectedInbound.id), { read: false }))
+        }
+        return true
+      }
+      case 'snooze':
+        if (!current) return false
+        setSnoozeMenuOpen(true)
+        return true
+      case 'label':
+        if (!current) return false
+        setLabelMenuOpen(true)
+        return true
+      case 'toggleSelect':
+        if (!selectedId) return false
+        toggleBulk(selectedId)
+        return true
+      case 'selectAll':
+        if (settingsOpen || filesOpen || !listItems.length) return false
+        selectWhere(() => true)
+        return true
+      case 'selectNone':
+        setSelectedBulk(new Set())
+        return true
+      case 'selectRead':
+        selectWhere(item => !item.unread)
+        return true
+      case 'selectUnread':
+        selectWhere(item => item.unread)
+        return true
+      case 'selectStarred':
+        selectWhere(item => item.starred)
+        return true
+      case 'selectUnstarred':
+        selectWhere(item => !item.starred)
+        return true
+      case 'undo':
+        return runUndo()
+      case 'help':
+        setShortcutsOpen(true)
+        return true
+      case 'goInbox':
+        goToFolder('inbox')
+        return true
+      case 'goStarred':
+        goToFolder('starred')
+        return true
+      case 'goSnoozed':
+        goToFolder('snoozed')
+        return true
+      case 'goSent':
+        goToFolder('sent')
+        return true
+      case 'goScheduled':
+        goToFolder('scheduled')
+        return true
+      case 'goDrafts':
+        goToFolder('drafts')
+        return true
+      case 'goArchive':
+        goToFolder('archived')
+        return true
+      case 'addCc':
+        focusCopyField(0)
+        return true
+      case 'addBcc':
+        focusCopyField(1)
+        return true
+      case 'changeFrom': {
+        const picker = composeRef.current?.querySelector<HTMLButtonElement>('[aria-label="Send from mailbox"]')
+        picker?.click()
+        return Boolean(picker)
+      }
+      case 'discard':
+        void discardCompose()
+        return true
+    }
+  }
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement
       const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable
       if (event.key === 'Escape') {
-        if (composeOpen && !composeMinimised) closeCompose()
+        if (shortcutsOpen) setShortcutsOpen(false)
+        else if (composeOpen && !composeMinimised) closeCompose()
         else if (filesOpen) setFilesOpen(false)
         else if (settingsOpen) closeSettings()
         else if (threadOpening || openFailed) { cancelThreadOpen(); setReaderOpenMobile(false) }
@@ -6742,78 +7040,21 @@ export default function DevMailPage() {
         else if (selectedId) setSelectedId(null)
         return
       }
-      // A shortcut here is a bare letter. Held with a modifier the key belongs to the browser
-      // or the system — copy, select all, find, reload — and claiming it broke both that and
-      // this: cmd+C opened the composer instead of copying the message you had selected.
-      if (event.metaKey || event.ctrlKey || event.altKey) return
-      if (typing || (composeOpen && !composeMinimised) || !isLoggedIn) return
-      if (event.key === '/') {
+      if (!isLoggedIn || event.isComposing) return
+      const inCompose = Boolean(composeOpen && !composeMinimised && composeRef.current?.contains(target))
+      const pending = chordRef.current && Date.now() - chordRef.current.at < 1500 ? chordRef.current.chord : null
+      chordRef.current = null
+      const result = resolveShortcut(
+        { key: event.key, shift: event.shiftKey, mod: event.metaKey || event.ctrlKey, alt: event.altKey },
+        { enabled: Boolean(settings.keyboardShortcuts), typing, inCompose, chord: pending },
+      )
+      if (!result) return
+      if ('chord' in result) {
         event.preventDefault()
-        document.querySelector<HTMLInputElement>(`.${styles.search} input`)?.focus()
+        chordRef.current = { chord: result.chord, at: Date.now() }
         return
       }
-      if (event.key === 'c') {
-        event.preventDefault()
-        pressCompose()
-        return
-      }
-      if (event.key === 'j' || event.key === 'ArrowDown') {
-        event.preventDefault()
-        moveSelection(1)
-        return
-      }
-      if (event.key === 'k' || event.key === 'ArrowUp') {
-        event.preventDefault()
-        moveSelection(-1)
-        return
-      }
-      if (!selectedInbound && selectedSent) {
-        if (event.key === 'r') { event.preventDefault(); replyToSent(selectedSent, selectedDetail, settings.replyAllDefault); return }
-        if (event.key === 'a') { event.preventDefault(); replyToSent(selectedSent, selectedDetail, true); return }
-        if (event.key === 'f') {
-          event.preventDefault()
-          forwardSentMessage(selectedSent)
-          return
-        }
-      }
-      const inbound = selectedInbound
-      if (!inbound) return
-      switch (event.key) {
-        case 'r':
-          event.preventDefault()
-          startReply(inbound, 'reply')
-          break
-        case 'a':
-          event.preventDefault()
-          startReply(inbound, 'all')
-          break
-        case 'f':
-          event.preventDefault()
-          startReply(inbound, 'forward')
-          break
-        case 's':
-          event.preventDefault()
-          setInboundFlag(threadIds(inbound.id), { starred: !inbound.starred })
-          break
-        case 'u':
-          event.preventDefault()
-          setInboundFlag(threadIds(inbound.id), { read: !inbound.read })
-          break
-        case 'e':
-          if (folder !== 'trash') {
-            event.preventDefault()
-            setInboundFlag(threadIds(inbound.id), { archived: !inbound.archived })
-            setSelectedId(null)
-          }
-          break
-        case '#':
-          event.preventDefault()
-          setInboundFlag(threadIds(inbound.id), { trashed: folder !== 'trash' })
-          setSelectedId(null)
-          break
-        default:
-          break
-      }
+      if (runShortcut(result.action, event)) event.preventDefault()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -9948,14 +10189,7 @@ export default function DevMailPage() {
               key={key}
               className={`${styles.folder} ${folder === key ? styles.folderActive : ''}`}
               title={folderTitles[key]}
-              onClick={() => {
-                cancelThreadOpen()
-                setFolder(key)
-                setSelectedId(null)
-                setReaderOpenMobile(false)
-                setRailOpen(false)
-                setSelectedBulk(new Set())
-              }}
+              onClick={() => goToFolder(key)}
             >
               {FOLDER_ICONS[key]}
               <span className={styles.railLabel}>{folderTitles[key]}</span>
@@ -12063,6 +12297,17 @@ export default function DevMailPage() {
             <label className={styles.settingsToggle}>
               <input
                 type="checkbox"
+                checked={Boolean(settings.keyboardShortcuts)}
+                onChange={event => setMailSettings(current => ({ ...current, keyboardShortcuts: event.target.checked }))}
+              />
+              <span>
+                Keyboard shortcuts, as in Gmail: c to compose, e to archive, g then i for the Inbox, and more. Press ? to see them
+                all. Esc, the arrow keys, ⌘ Enter, ⌘ Z and ⌘ A work either way.
+              </span>
+            </label>
+            <label className={styles.settingsToggle}>
+              <input
+                type="checkbox"
                 checked={settings.replyStyle === 'mini'}
                 onChange={event => setMailSettings(current => ({ ...current, replyStyle: event.target.checked ? 'mini' : 'panel' }))}
               />
@@ -12598,9 +12843,59 @@ export default function DevMailPage() {
           </span>
         </div>
       )}
-      {sentFlash && !undo && (
+      {sentFlash && !undo && !lastUndo?.toast && (
         <div className={styles.toast}>
           <span className={sentFlash === 'Sent' ? styles.toastOk : ''}>{sentFlash}</span>
+        </div>
+      )}
+      {lastUndo?.toast && !undo && (
+        <div className={styles.toast} role="status">
+          <span>{lastUndo.label}</span>
+          <button className={styles.toastUndo} onClick={runUndo} type="button">
+            Undo
+          </button>
+        </div>
+      )}
+      {shortcutsOpen && (
+        <div className={styles.shortcutsBackdrop} onClick={() => setShortcutsOpen(false)}>
+          <div
+            className={styles.shortcutsSheet}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Keyboard shortcuts"
+            onClick={event => event.stopPropagation()}
+          >
+            <div className={styles.shortcutsHead}>
+              <h2>Keyboard shortcuts</h2>
+              <button type="button" className={styles.iconBtn} aria-label="Close" onClick={() => setShortcutsOpen(false)}>
+                ×
+              </button>
+            </div>
+            {!settings.keyboardShortcuts && (
+              <p className={styles.shortcutsOff}>
+                Letter shortcuts are off. Turn them on in Settings, Mail. Esc, the arrow keys, {modKey} Enter, {modKey} Z and {modKey} A work either way.
+              </p>
+            )}
+            <div className={styles.shortcutsGroups}>
+              {SHORTCUT_SHEET.map(group => (
+                <section key={group.title} className={styles.shortcutsGroup}>
+                  <h3>{group.title}</h3>
+                  <dl>
+                    {group.rows.map(row => (
+                      <div key={row.label} className={styles.shortcutsRow}>
+                        <dt>{row.label}</dt>
+                        <dd>
+                          {row.keys.map(keys => (
+                            <kbd key={keys}>{keys.replaceAll('⌘', modKey)}</kbd>
+                          ))}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                </section>
+              ))}
+            </div>
+          </div>
         </div>
       )}
     </div>

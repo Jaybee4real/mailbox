@@ -35,3 +35,7 @@ Decisions the owner has made (2026-12-08):
 - **Clicking elsewhere while composing**: on a screen at least twice the docked panel's width, the docked panel stays open as it is. A full-width compose animates down to the docked panel. On a narrower screen, compose collapses to its title bar.
 - **Subject prefixes** (owner's choice, 2026-12-08): a reply or forward keeps the subject as it was, with no "Re:" or "Fwd:" added. Gmail and Outlook add them; Settings → Mail has a switch that turns them back on. Conversations still join, since the prefixes never counted when matching subjects.
 - **Filter in every folder** (owner's choice, 2026-12-08): every folder's list has the filter menu's Show choice (All, Unread, Has attachments), kept per folder. Only the Inbox has the filter rules and the Filtered view.
+
+Decisions the owner has made (2026-12-09):
+- **Keyboard shortcuts** follow Gmail's keys and, as in Gmail, start switched off; Settings → Writing & reading turns them on. U goes back to the list, Shift+U marks unread and Shift+I marks read. Esc, the arrow keys, ⌘/Ctrl+Enter, ⌘/Ctrl+Z (undo the last action or a send in its undo window) and ⌘/Ctrl+A (select every conversation in the folder) work with the switch off. ? shows every shortcut.
+- **List width**: with no message open, the list can be dragged out to 70% of the space beside the menu; opening a message still folds it back to its reading width.
