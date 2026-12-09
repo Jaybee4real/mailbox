@@ -80,6 +80,7 @@ import { startProductAnalytics } from '@/lib/monitoring.client'
 import { parseAddress, replyAllFor, replyFor } from './recipients'
 import { quoteDate, quoteSender, readerDate, senderLabel } from './mail-format'
 import TipCarousel, { type Tip } from './TipCarousel'
+import EmptyState from './EmptyState'
 import { SHORTCUT_SHEET, resolveShortcut, type Chord, type ShortcutAction } from './shortcuts'
 import LinkSettings, { defaultLinkSettings, linkSettingsFromShare, linkSettingsPayload, linkSummary, linkTerms, type LinkSettingsValue } from './LinkSettings'
 import { shareGate, type ShareAccess } from '@/lib/share-policy'
@@ -1062,10 +1063,7 @@ const readerTheme = (spacing: number, dark: boolean, ownDark: boolean) => `<styl
   details.nc-quote:not([open]) > summary { margin-bottom: 0; }
   .nc-paper:has(> details.nc-quote:not([open]):last-child) { padding-bottom: 0; }
   body:has(details.nc-quote:not([open])) { padding-bottom: 4px; }
-  .nc-quote-line { display: flex; align-items: center; gap: 10px; }
-  .nc-quote-line::before, .nc-quote-line::after {
-    content: ''; flex: 1; height: 1px; background: ${ownDark ? '#2E2A3A' : '#E4E1EA'};
-  }
+  .nc-quote-line { display: flex; align-items: center; justify-content: flex-start; }
   .nc-quote-line > span {
     display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; padding: 4px 11px;
     border: 1px solid ${ownDark ? '#2E2A3A' : '#E4E1EA'}; border-radius: 999px;
@@ -8111,12 +8109,10 @@ export default function DevMailPage() {
   /** The line offering the repeated thread underneath a reply. */
   const renderQuoteLine = (id: string, shown: boolean) => (
     <button type="button" className={styles.quoteLine} aria-expanded={shown} onClick={() => toggleQuote(id)}>
-      <span className={styles.quoteLineRule} aria-hidden />
       <span className={styles.quoteLineLabel}>
         {ICONS.chevron}
         {shown ? 'Hide earlier messages' : 'Show earlier messages'}
       </span>
-      <span className={styles.quoteLineRule} aria-hidden />
     </button>
   )
 
@@ -10562,42 +10558,52 @@ export default function DevMailPage() {
             </div>
           ) : listItems.length === 0 && search.trim() ? (
             <div className={styles.emptyList}>
-              <span className={styles.emptyHex} />
-              <p className={styles.emptyTitle}>Nothing matches here</p>
-              <p className={styles.emptySub}>No mail in {folderTitles[folder]} matches “{search.trim()}”.</p>
-              {crossFolder && (
-                <button type="button" className={`${styles.crossFolderHint} ${styles.emptyNudge}`} onClick={followCrossFolder}>
-                  {crossFolderLabel}
-                </button>
-              )}
+              <EmptyState
+                icon={ICONS.search}
+                title={<>No results for &ldquo;{search.trim()}&rdquo;</>}
+                body={`Nothing in ${folderTitles[folder]} matches. Try fewer or different words, or narrow with from:, to: or has:attachment.`}
+                actions={[
+                  ...(crossFolder ? [{ label: crossFolderLabel, run: followCrossFolder, primary: true }] : []),
+                  { label: 'Clear search', run: () => setSearch('') },
+                ]}
+              />
+            </div>
+          ) : listItems.length === 0 && listShow !== 'all' ? (
+            <div className={styles.emptyList}>
+              <EmptyState
+                icon={listShow === 'unread' ? ICONS.unread : ICONS.attach}
+                title={listShow === 'unread' ? 'All caught up' : 'No mail with files'}
+                body={
+                  listShow === 'unread'
+                    ? `Everything in ${folderTitles[folder]} has been read.`
+                    : `Nothing in ${folderTitles[folder]} carries an attachment.`
+                }
+                actions={[{ label: `Show all of ${folderTitles[folder]}`, run: () => setListShow('all'), primary: true }]}
+              />
             </div>
           ) : listItems.length === 0 ? (
             <div className={styles.emptyList}>
-              <span className={styles.emptyHex} />
-              <p className={styles.emptyTitle}>
-                {folder === 'inbox' && (showFiltered ? 'Nothing filtered' : 'Inbox zero')}
-                {folder === 'starred' && 'No starred mail'}
-                {folder === 'snoozed' && 'Nothing snoozed'}
-                {folder === 'sent' && 'Nothing sent yet'}
-                {folder === 'scheduled' && 'Nothing scheduled'}
-                {folder === 'drafts' && 'No drafts'}
-                {folder === 'archived' && 'Archive is empty'}
-                {folder === 'trash' && 'Trash is empty'}
-              </p>
-              <p className={styles.emptySub}>
-                {folder === 'inbox' &&
-                  (showFiltered
-                    ? 'Mail that matches your filter rules waits here instead of the Inbox.'
-                    : 'Nothing new right now. Messages sent to your address will appear here.')}
-                {folder === 'starred' && 'Star a message and it will be kept here so you can find it again.'}
-                {folder === 'snoozed' &&
-                  'Put a conversation aside and it waits here, then returns to the inbox by itself at the time you chose.'}
-                {folder === 'sent' && 'Everything you send is kept here, newest first.'}
-                {folder === 'scheduled' && 'Messages waiting to go out. You can still edit or cancel them.'}
-                {folder === 'drafts' && 'Unfinished messages are saved here automatically, so nothing is lost.'}
-                {folder === 'archived' && 'Messages you have filed away. They are out of the inbox but never deleted.'}
-                {folder === 'trash' && 'Deleted messages stay here so you can put them back if you change your mind.'}
-              </p>
+              {(() => {
+                const shortcutHint = (keys: string, what: string) =>
+                  settings.keyboardShortcuts ? <>Press <kbd>{keys}</kbd> {what}.</> : undefined
+                const writeAction = { label: <>{ICONS.pencil} Write a message</>, run: pressCompose, primary: true }
+                const goInbox = { label: 'Go to Inbox', run: () => goToFolder('inbox') }
+                const copy: Record<Folder, { title: string; body: string; actions?: Array<{ label: React.ReactNode; run: () => void; primary?: boolean }>; hint?: React.ReactNode }> = {
+                  inbox: showFiltered
+                    ? { title: 'Nothing filtered', body: 'Mail that matches your filter rules waits here instead of the Inbox.' }
+                    : { title: 'Inbox zero', body: 'Nothing new right now. Messages sent to your address will appear here.', actions: [writeAction], hint: shortcutHint('c', 'to write a message') },
+                  starred: { title: 'No starred mail', body: 'Star a message and it will be kept here so you can find it again.', actions: [goInbox], hint: shortcutHint('s', 'on an open conversation to star it') },
+                  snoozed: { title: 'Nothing snoozed', body: 'Put a conversation aside and it waits here, then returns to the inbox by itself at the time you chose.', actions: [goInbox], hint: shortcutHint('b', 'on an open conversation to snooze it') },
+                  sent: { title: 'Nothing sent yet', body: 'Everything you send is kept here, newest first.', actions: [writeAction] },
+                  scheduled: { title: 'Nothing scheduled', body: 'Messages waiting to go out. You can still edit or cancel them.', actions: [writeAction] },
+                  drafts: { title: 'No drafts', body: 'Unfinished messages are saved here automatically, so nothing is lost.', actions: [writeAction] },
+                  archived: { title: 'Archive is empty', body: 'Messages you have filed away. They are out of the inbox but never deleted.', actions: [goInbox], hint: shortcutHint('e', 'on an open conversation to archive it') },
+                  spam: { title: 'No spam', body: 'Mail that looks like spam waits here, away from your Inbox, until you decide what to do with it.', actions: [goInbox] },
+                  trash: { title: 'Trash is empty', body: 'Deleted messages stay here so you can put them back if you change your mind.', actions: [goInbox] },
+                }
+                const entry = copy[folder]
+                return <EmptyState icon={FOLDER_ICONS[folder]} title={entry.title} body={entry.body} actions={entry.actions} hint={entry.hint} />
+              })()}
             </div>
           ) : (
             <>
@@ -12581,7 +12587,7 @@ export default function DevMailPage() {
               <p className={`${styles.accessorMsg} ${blockMsg.bad ? styles.msgBad : ''}`} role={blockMsg.bad ? 'alert' : undefined}>{blockMsg.text}</p>
             )}
             {blockedList.length === 0 ? (
-              <p className={styles.accessorHint}>Nothing is blocked.</p>
+              <EmptyState compact icon={ICONS.shield} title="Nothing is blocked" body="Addresses that bounce, report our mail as spam or are blocked by an admin are listed here." />
             ) : (
               <ul className={styles.accessorList}>
                 {blockedList.map(entry => (
@@ -12709,7 +12715,7 @@ export default function DevMailPage() {
                       ))}
                     </ul>
                   ) : shares.length === 0 ? (
-                    <p className={styles.settingsNote}>Nothing shared yet. Pick an attachment below and choose Share.</p>
+                    <EmptyState compact icon={ICONS.copy} title="Nothing shared yet" body="Pick an attachment below and choose Share to make a link." />
                   ) : (
                     <ul className={styles.filesList}>
                       {shares.map(share => {
@@ -12777,7 +12783,7 @@ export default function DevMailPage() {
                       ))}
                     </ul>
                   ) : libraryFiles.length === 0 ? (
-                    <p className={styles.settingsNote}>No stored attachments yet. Files arriving on mail, or imported from an archive, appear here.</p>
+                    <EmptyState compact icon={ICONS.file} title="No files yet" body="Files arriving on mail, or imported from an archive, appear here." />
                   ) : (
                     <ul className={styles.filesList}>
                       {libraryFiles.map(file => (

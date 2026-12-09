@@ -3,6 +3,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import MailSelect, { anchoredMenuStyle } from './MailSelect'
 import styles from './page.module.css'
+import EmptyState from './EmptyState'
+
+const PEOPLE_ICON = (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+    <circle cx="9" cy="7" r="4" />
+    <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
+    <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+  </svg>
+)
 
 export type Person = {
   email: string
@@ -218,9 +228,12 @@ export default function PeopleList({
       </p>
 
       {groups.length === 0 && (
-        <p className={styles.peopleEmpty}>
-          {people.length === 0 ? 'Nobody has access yet. Invite someone above.' : 'Nobody matches. Try another name, address or filter.'}
-        </p>
+        <EmptyState
+          compact
+          icon={PEOPLE_ICON}
+          title={people.length === 0 ? 'Nobody has access yet' : 'Nobody matches'}
+          body={people.length === 0 ? 'Invite someone above.' : 'Try another name, address or filter.'}
+        />
       )}
 
       {groups.map(group => {
