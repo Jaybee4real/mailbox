@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { applyThreadFlagDeltas, applyThreadMove, referencedIds, sesLocalPart, sesMessageId } from './threads.ts'
+import { applyThreadFlagDeltas, applyThreadMove, earlierConversation, freshJoins, referencedIds, sesLocalPart, sesMessageId } from './threads.ts'
 
 type Counts = {
   threadId: string
@@ -116,3 +116,29 @@ console.log('threads: ok')
 assert.equal(sesMessageId('011001a24fee0ed1-abc-000000', 'eu-north-1'), '<011001a24fee0ed1-abc-000000@eu-north-1.amazonses.com>', 'our sends are named by the Message-ID SES gave them')
 assert.equal(sesMessageId('0100abc', 'us-east-1'), '<0100abc@email.amazonses.com>')
 assert.equal(sesLocalPart(sesMessageId('011001a24fee0ed1-abc-000000')), '011001a24fee0ed1-abc-000000')
+
+const renewal = (id: string, at: string, over: Partial<{ sender: string; subject: string; fresh: boolean }> = {}) =>
+  ({ id, at, sender: 'Info <info@metroperil.com>', subject: '2027 Renewal of Fire', fresh: true, ...over })
+const sends = [
+  renewal('custodian', '2026-12-08T14:19:00Z'),
+  renewal('sti', '2026-12-08T14:30:00Z'),
+  renewal('regency', '2026-12-08T14:40:00Z', { sender: 'INFO@metroperil.com' }),
+  renewal('toyota', '2026-12-08T14:45:00Z'),
+  renewal('other-sender', '2026-12-08T14:50:00Z', { sender: 'claims@metroperil.com' }),
+  renewal('other-subject', '2026-12-08T14:55:00Z', { subject: 'Motor renewal' }),
+  renewal('a-reply', '2026-12-09T09:00:00Z', { fresh: false }),
+  renewal('next-month', '2027-01-20T09:00:00Z'),
+]
+const joins = freshJoins(sends)
+assert.equal(joins.get('sti'), 'custodian', 'a fresh send joins the same subject from the same sender')
+assert.equal(joins.get('regency'), 'sti', 'the sender address is compared without its name or case')
+assert.equal(joins.get('toyota'), 'regency')
+assert.equal(joins.has('custodian'), false)
+assert.equal(joins.has('other-sender'), false, 'another sender never joins')
+assert.equal(joins.has('other-subject'), false, 'another subject never joins')
+assert.equal(joins.has('a-reply'), false, 'a message with reply headers follows its headers instead')
+assert.equal(joins.has('next-month'), false, 'more than 7 days later starts a new conversation')
+assert.equal(freshJoins([renewal('one', '2026-12-01T00:00:00Z'), renewal('two', '2026-12-08T00:00:00Z')]).get('two'), 'one', 'exactly 7 days still joins')
+assert.equal(earlierConversation(sends[7], sends)?.id, 'a-reply', 'past 7 days the latest earlier match is offered instead')
+assert.equal(earlierConversation(sends[1], sends), null, 'nothing is offered while the rule already joins')
+assert.equal(earlierConversation({ ...sends[7], fresh: false }, sends), null, 'a reply is never offered a subject match')

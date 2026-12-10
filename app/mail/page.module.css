@@ -5216,6 +5216,33 @@ button.threadPendingChip {
   flex-shrink: 0;
 }
 .remoteShow:hover { color: var(--nc-accent-fg); background: var(--nc-ink-2); }
+.earlierBanner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin: 0 28px 14px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--nc-line-1);
+  background: var(--nc-ink-2);
+  color: var(--nc-fg-2);
+  font: 500 13px/1.4 var(--nc-font-sans);
+}
+.earlierBanner > span { flex: 1 1 260px; min-width: 0; }
+.earlierBanner strong { color: var(--nc-fg-1); font-weight: 600; }
+.earlierBanner .remoteShow { margin-left: 0; }
+.earlierDismiss {
+  border: none;
+  background: transparent;
+  color: var(--nc-fg-3);
+  font: 600 12px/1 var(--nc-font-sans);
+  cursor: pointer;
+  padding: 4px 6px;
+  border-radius: 6px;
+  flex-shrink: 0;
+}
+.earlierDismiss:hover { color: var(--nc-fg-1); background: var(--nc-ink-3); }
 
 /* ── Recipient autocomplete ──────────────────────────────── */
 .chipInputWrap {

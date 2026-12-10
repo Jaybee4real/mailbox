@@ -14,7 +14,7 @@ import { hashPassword } from './password'
 import { duration, type ParsedQuery } from '@/app/mail/search'
 import { turso, tursoBatch, tursoQuery } from './turso'
 import { bodyCacheEnabled, bodyCacheFull, cachedBody, isBodyCached, storeBody } from './body-cache'
-import { referencedIds, sesLocalPart, sesMessageId, subjectKey, threadIdFor } from './threads'
+import { FRESH_JOIN_DAYS, earlierConversation, freshJoins, referencedIds, sesLocalPart, sesMessageId, subjectKey, threadIdFor } from './threads'
 import { advancedFilters, inboxFiltersSql, listShowSql, normalizeInboxFilters, prioritySenders, prioritySql, type InboxFilter, type ListShow } from './inbox-filters'
 import { impersonationReasons, judgeMessage, raiseRisk, senderDomainOf, type Risk, type RiskJudgement, type RiskSignals, type SenderStanding } from './risk'
 import type { ShareAccess, ShareSettings } from './share-policy'
@@ -492,6 +492,7 @@ export function ensureMailSchema(): Promise<void> {
       await sqlRaw(`CREATE INDEX IF NOT EXISTS mail_inbox_message_id_idx ON mail_inbox (json_extract(thread_meta, '$."message-id"'))`).catch(() => {})
       await sqlRaw(`CREATE INDEX IF NOT EXISTS mail_inbox_reply_local_idx ON mail_inbox (${REPLY_LOCAL_PART})`).catch(() => {})
       await sqlRaw('ALTER TABLE mail_sent ADD COLUMN provider_id TEXT').catch(() => {})
+      await sqlRaw('ALTER TABLE mail_sent_meta ADD COLUMN joined_to TEXT').catch(() => {})
       await sqlRaw('CREATE INDEX IF NOT EXISTS mail_sent_provider_idx ON mail_sent (provider_id)').catch(() => {})
       await sqlRaw("UPDATE mail_sent SET provider_id = id WHERE provider_id IS NULL AND provider = 'ses'").catch(() => {})
 
@@ -1072,7 +1073,7 @@ async function followSentReplies(refs: string[]): Promise<{ wanted: string[]; an
  * message, so a reference to one of our sends is followed to the message that send answered.
  */
 export async function assignThread(row: { id: string; owner: string; subject: string; receivedAt: string }): Promise<string> {
-  const parent = await parentThread(row)
+  const parent = (await parentThread(row)) ?? (await freshThread(row))
   if (parent) return parent
   const key = subjectKey(row.subject ?? '')
   if (!key) return threadIdFor('', row.receivedAt, row.id)
@@ -1100,9 +1101,78 @@ async function parentThread(row: { id: string; owner: string; subject: string },
   return parent ? String(parent.thread_id) : null
 }
 
+async function freshMessage(id: string): Promise<{ sender: string; at: string } | null> {
+  const own = await db()`SELECT from_addr, received_at, thread_meta FROM mail_inbox WHERE id = ${id}`
+  if (!own.length || referencedIds(own[0].thread_meta).length) return null
+  return { sender: String(own[0].from_addr ?? ''), at: String(own[0].received_at) }
+}
+
+async function freshThread(row: { id: string; owner: string; subject: string }, outside?: string): Promise<string | null> {
+  const key = subjectKey(row.subject ?? '')
+  const own = key ? await freshMessage(row.id) : null
+  if (!own) return null
+  const since = new Date(Date.parse(own.at) - FRESH_JOIN_DAYS * 86_400_000).toISOString()
+  const candidates = await tagged(db(), `
+    SELECT m.id, m.thread_id, m.from_addr, m.subject, m.received_at FROM mail_threads t
+    JOIN mail_inbox m ON lower(m.owner) = t.owner AND m.thread_id = t.thread_id
+    WHERE t.owner = ? AND t.subject_key = ? AND t.latest_at >= ? AND t.thread_id != ?
+      AND m.id != ? AND m.received_at >= ? AND m.received_at <= ? AND m.trashed = 0 AND m.spam = 0`,
+    [row.owner.toLowerCase(), key, since, outside ?? '', row.id, since, own.at])
+  const joins = freshJoins([
+    ...candidates.map(entry => ({ id: String(entry.id), sender: String(entry.from_addr ?? ''), subject: String(entry.subject ?? ''), at: String(entry.received_at), fresh: false })),
+    { id: row.id, sender: own.sender, subject: row.subject, at: own.at, fresh: true },
+  ])
+  const joined = joins.get(row.id)
+  return joined ? String(candidates.find(entry => String(entry.id) === joined)?.thread_id ?? '') || null : null
+}
+
+export type EarlierConversation = { threadId: string; subject: string; latestAt: string; count: number }
+
+export async function earlierInboxConversation(ownerRaw: string, threadId: string): Promise<EarlierConversation | null> {
+  await ensureMailSchema()
+  const owner = ownerRaw.toLowerCase()
+  const sql = db()
+  const first = await sql`
+    SELECT id, subject FROM mail_inbox WHERE lower(owner) = ${owner} AND thread_id = ${threadId}
+    ORDER BY received_at ASC, id ASC LIMIT 1`
+  const key = subjectKey(String(first[0]?.subject ?? ''))
+  const own = key ? await freshMessage(String(first[0].id)) : null
+  if (!own) return null
+  const candidates = await tagged(sql, `
+    SELECT m.id, m.thread_id, m.from_addr, m.subject, m.received_at, t.subject AS thread_subject, t.latest_at, t.count FROM mail_threads t
+    JOIN mail_inbox m ON lower(m.owner) = t.owner AND m.thread_id = t.thread_id
+    WHERE t.owner = ? AND t.subject_key = ? AND t.thread_id != ? AND m.received_at < ? AND m.trashed = 0 AND m.spam = 0
+    ORDER BY m.received_at DESC LIMIT 200`,
+    [owner, key, threadId, own.at])
+  const match = earlierConversation(
+    { id: String(first[0].id), sender: own.sender, subject: String(first[0].subject ?? ''), at: own.at, fresh: true },
+    candidates.map(entry => ({ id: String(entry.id), sender: String(entry.from_addr ?? ''), subject: String(entry.subject ?? ''), at: String(entry.received_at), fresh: false, entry })),
+  )
+  if (!match) return null
+  return {
+    threadId: String(match.entry.thread_id),
+    subject: String(match.entry.thread_subject ?? match.subject),
+    latestAt: String(match.entry.latest_at),
+    count: Number(match.entry.count ?? 0),
+  }
+}
+
+export async function joinInboxConversation(ownerRaw: string, threadId: string, into: string): Promise<void> {
+  await ensureMailSchema()
+  const owner = ownerRaw.toLowerCase()
+  if (threadId === into) return
+  const sql = db()
+  const target = await sql`SELECT 1 FROM mail_threads WHERE owner = ${owner} AND thread_id = ${into} LIMIT 1`
+  if (!target.length) throw new Error('Conversation not found')
+  await sql`UPDATE mail_inbox SET thread_id = ${into} WHERE lower(owner) = ${owner} AND thread_id = ${threadId}`
+  await refreshThread(owner, into)
+  await refreshThread(owner, threadId)
+}
+
 /**
  * Replies from Sent once named our row id instead of the Message-ID people saw, so they and
- * every answer after them began a new conversation. Each such thread moves, whole, into the one it answers.
+ * every answer after them began a new conversation. Each such thread moves, whole, into the one
+ * it answers, and a thread begun by mail with no reply headers joins the conversation Gmail's 7-day rule puts it in.
  */
 export async function rejoinSplitReplies(options: { apply: boolean; since: string; after?: string; limit: number }): Promise<{
   checked: number
@@ -1125,7 +1195,8 @@ export async function rejoinSplitReplies(options: { apply: boolean; since: strin
       SELECT id, subject FROM mail_inbox WHERE lower(owner) = ${owner} AND thread_id = ${threadId}
       ORDER BY received_at ASC, id ASC LIMIT 1`
     if (!first.length) continue
-    const into = await parentThread({ id: String(first[0].id), owner, subject: String(first[0].subject ?? '') }, threadId)
+    const head = { id: String(first[0].id), owner, subject: String(first[0].subject ?? '') }
+    const into = (await parentThread(head, threadId)) ?? (await freshThread(head, threadId))
     if (!into) continue
     const members = await sql`SELECT COUNT(*) AS n FROM mail_inbox WHERE lower(owner) = ${owner} AND thread_id = ${threadId}`
     examples.push({ owner, from: threadId, into, messages: Number(members[0]?.n ?? 0) })
@@ -2622,7 +2693,7 @@ export type SentConversation = { key: string; count: number }
  * whose mail answers one of ours pulls that message in too.
  */
 export async function sentConversations(
-  rows: Array<{ id: string; providerId: string | null; inReplyTo: string | null; owner: string }>,
+  rows: Array<{ id: string; providerId: string | null; inReplyTo: string | null; joinedTo?: string | null; owner: string; from: string; subject: string; createdAt: string }>,
 ): Promise<Map<string, SentConversation>> {
   const parent = new Map<string, string>()
   const find = (node: string): string => {
@@ -2641,6 +2712,13 @@ export async function sentConversations(
     find(`s:${row.id}`)
     sentByRef.set(row.id.toLowerCase(), row.id)
     if (row.providerId) sentByRef.set(row.providerId.toLowerCase(), row.id)
+  }
+  for (const [joining, joined] of freshJoins(rows.map(row => ({ id: row.id, sender: row.from, subject: row.subject, at: row.createdAt, fresh: !clean(row.inReplyTo) })))) {
+    union(`s:${joined}`, `s:${joining}`)
+  }
+  for (const row of rows) {
+    const joinedId = row.joinedTo ? sentByRef.get(row.joinedTo.toLowerCase()) : undefined
+    if (joinedId) union(`s:${joinedId}`, `s:${row.id}`)
   }
   const unresolved = new Map<string, string[]>()
   for (const row of rows) {
@@ -2707,7 +2785,7 @@ export async function sentConversations(
 }
 
 // ── Sent-mail attribution (owner + automated flag + thread link) ─
-export type SentMeta = { owner: string | null; isAuto: boolean; inReplyTo: string | null }
+export type SentMeta = { owner: string | null; isAuto: boolean; inReplyTo: string | null; joinedTo: string | null }
 
 /** Writing back to somebody is the clearest statement that their mail is wanted. */
 export async function noteReplyTo(owner: string | null, address: string): Promise<void> {
@@ -2731,6 +2809,13 @@ export async function recordSentMeta(
       owner = COALESCE(excluded.owner, mail_sent_meta.owner),
       is_auto = excluded.is_auto,
       in_reply_to = COALESCE(excluded.in_reply_to, mail_sent_meta.in_reply_to)`
+}
+
+export async function setSentJoinedTo(emailId: string, joinedTo: string): Promise<void> {
+  await ensureMailSchema()
+  await db()`
+    INSERT INTO mail_sent_meta (email_id, joined_to, created_at) VALUES (${emailId}, ${joinedTo}, ${nowIso()})
+    ON CONFLICT (email_id) DO UPDATE SET joined_to = excluded.joined_to`
 }
 
 /** Explicitly (re)assign a sent email to a mailbox owner, preserving its is_auto flag. */
@@ -2793,11 +2878,12 @@ export async function readSentMeta(emailIds?: string[]): Promise<Record<string, 
         owner: (row.owner as string) ?? null,
         isAuto: Boolean(row.is_auto),
         inReplyTo: (row.in_reply_to as string) ?? null,
+        joinedTo: (row.joined_to as string) ?? null,
       }
     }
   }
   if (!emailIds) {
-    collect(await sql`SELECT email_id, owner, is_auto, in_reply_to FROM mail_sent_meta`)
+    collect(await sql`SELECT email_id, owner, is_auto, in_reply_to, joined_to FROM mail_sent_meta`)
     return out
   }
   for (let i = 0; i < emailIds.length; i += 200) {
@@ -2806,7 +2892,7 @@ export async function readSentMeta(emailIds?: string[]): Promise<Record<string, 
     collect(
       await tagged(
         sql,
-        `SELECT email_id, owner, is_auto, in_reply_to FROM mail_sent_meta WHERE email_id IN (${chunk.map(() => '?').join(',')})`,
+        `SELECT email_id, owner, is_auto, in_reply_to, joined_to FROM mail_sent_meta WHERE email_id IN (${chunk.map(() => '?').join(',')})`,
         chunk,
       ),
     )

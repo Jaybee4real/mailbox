@@ -34,6 +34,46 @@ export function sesMessageId(localPart: string, region = process.env.AWS_SES_REG
 
 export const sesLocalPart = (messageId: string): string => messageId.replace(/[<>]/g, '').trim().split('@')[0]
 
+export const FRESH_JOIN_DAYS = 7
+const FRESH_JOIN_MS = FRESH_JOIN_DAYS * 86_400_000
+
+export type JoinCandidate = { id: string; sender: string; subject: string; at: string; fresh: boolean }
+
+const senderKey = (sender: string) => (sender.match(/<([^>]+)>/)?.[1] ?? sender).trim().toLowerCase()
+
+/**
+ * Gmail's rule for mail with no reply headers: it joins the latest earlier message with the
+ * same subject from the same sender, when that message is at most 7 days older.
+ */
+export function freshJoins(messages: JoinCandidate[]): Map<string, string> {
+  const joins = new Map<string, string>()
+  const latest = new Map<string, JoinCandidate>()
+  const ordered = [...messages].sort((left, right) => Date.parse(left.at) - Date.parse(right.at))
+  for (const message of ordered) {
+    const key = subjectKey(message.subject)
+    if (!key) continue
+    const group = `${key}\u0000${senderKey(message.sender)}`
+    const previous = latest.get(group)
+    if (message.fresh && previous && Date.parse(message.at) - Date.parse(previous.at) <= FRESH_JOIN_MS) joins.set(message.id, previous.id)
+    latest.set(group, message)
+  }
+  return joins
+}
+
+export function earlierConversation<Candidate extends JoinCandidate>(message: JoinCandidate, candidates: Candidate[]): Candidate | null {
+  const key = subjectKey(message.subject)
+  if (!key || !message.fresh) return null
+  const sender = senderKey(message.sender)
+  const cutoff = Date.parse(message.at) - FRESH_JOIN_MS
+  let best: Candidate | null = null
+  for (const candidate of candidates) {
+    if (candidate.id === message.id || Date.parse(candidate.at) >= cutoff) continue
+    if (subjectKey(candidate.subject) !== key || senderKey(candidate.sender) !== sender) continue
+    if (!best || Date.parse(candidate.at) > Date.parse(best.at)) best = candidate
+  }
+  return best
+}
+
 /** Readable and deterministic: the normalised subject plus the day the thread began. */
 export function threadIdFor(key: string, firstAt: string, messageId: string): string {
   return key ? `${key}#${firstAt.slice(0, 10)}` : `msg:${messageId}`

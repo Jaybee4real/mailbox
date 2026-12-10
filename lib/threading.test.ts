@@ -52,7 +52,41 @@ test('conversations follow reply headers and the subject, as Gmail does', async 
   })
   assert.notEqual(await threadOf('cor-3'), await threadOf('cor-1'), 'a changed subject starts a new conversation')
 
-  await receive('cor-4', 'uw@coronation.example', 'Re: CREDIT LIFE QUOTE', '2026-10-19T09:00:00.000Z', { 'message-id': '<cor-4@coronation.example>' })
-  assert.notEqual(await threadOf('cor-4'), await threadOf('cor-1'), 'the same subject with no reply headers is not joined')
+  await receive('cor-4', 'Underwriting <UW@coronation.example>', 'Re: CREDIT LIFE QUOTE', '2026-10-19T09:00:00.000Z', { 'message-id': '<cor-4@coronation.example>' })
+  assert.equal(await threadOf('cor-4'), await threadOf('cor-1'), 'with no reply headers, the same subject from the same sender within 7 days joins')
   assert.notEqual(await threadOf('cor-4'), await threadOf('pz-1'))
+
+  await receive('ax-1', 'claims@axa.example', 'CREDIT LIFE QUOTE', '2026-10-19T10:00:00.000Z', { 'message-id': '<ax-1@axa.example>' })
+  assert.notEqual(await threadOf('ax-1'), await threadOf('cor-1'), 'another sender with the same subject starts its own conversation')
+  assert.notEqual(await threadOf('ax-1'), await threadOf('pz-1'))
+
+  await receive('cor-5', 'uw@coronation.example', 'CREDIT LIFE QUOTE', '2026-11-02T09:00:00.000Z', { 'message-id': '<cor-5@coronation.example>' })
+  const later = await threadOf('cor-5')
+  assert.notEqual(later, await threadOf('cor-1'), 'more than 7 days later starts a new conversation')
+  const offer = await mailbox.earlierInboxConversation(owner, later)
+  assert.equal(offer?.threadId, await threadOf('cor-1'), 'and offers to add it to the earlier one')
+  assert.equal(await mailbox.earlierInboxConversation(owner, await threadOf('pz-2')), null, 'a conversation begun by a reply is never offered')
+  await mailbox.joinInboxConversation(owner, later, offer!.threadId)
+  assert.equal(await threadOf('cor-5'), await threadOf('cor-1'), 'adding it moves the conversation into the earlier one')
+})
+
+test('fresh sends with the same subject from the same address share one conversation in Sent', async () => {
+  const mailbox = await import('./mailbox.ts')
+  const send = (id: string, to: string, at: string, over: Partial<{ from: string; inReplyTo: string | null; joinedTo: string | null }> = {}) =>
+    ({ id, providerId: null, inReplyTo: null, joinedTo: null, owner, from: owner, subject: '2027 RENEWAL OF FIRE', createdAt: at, to, ...over })
+  const groups = await mailbox.sentConversations([
+    send('custodian', 'a@custodian.example', '2026-12-08T14:19:00.000Z'),
+    send('sti', 'b@sti.example', '2026-12-08T14:30:00.000Z'),
+    send('toyota', 'c@toyota.example', '2026-12-08T14:45:00.000Z'),
+    send('claims', 'd@toyota.example', '2026-12-08T14:50:00.000Z', { from: 'claims@metro.example' }),
+    send('january', 'e@toyota.example', '2027-01-20T09:00:00.000Z'),
+    send('joined', 'f@toyota.example', '2027-03-01T09:00:00.000Z', { joinedTo: 'custodian' }),
+  ])
+  const key = groups.get('custodian')?.key
+  assert.equal(groups.get('sti')?.key, key)
+  assert.equal(groups.get('toyota')?.key, key)
+  assert.equal(groups.get('joined')?.key, key, 'a send the owner added to the conversation joins it')
+  assert.equal(groups.get('custodian')?.count, 4)
+  assert.notEqual(groups.get('claims')?.key, key, 'another sending address stays apart')
+  assert.notEqual(groups.get('january')?.key, key, 'more than 7 days later stays apart')
 })

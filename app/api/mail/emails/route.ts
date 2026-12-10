@@ -4,7 +4,7 @@ import { matchesQuery, parseQuery } from '@/app/mail/search'
 import { adminRefusal, FORWARD_RECIPIENTS, mailAuthGuard, resolveAccount } from '@/lib/dev-auth'
 import { scopeFor } from '@/lib/scope'
 import { changeableSentIds } from '@/lib/sent-access'
-import { readSentFlags, setSentFlags, readPixelOpens, readSentMeta, readSentOrigins, setSentMetaOwner, listAccounts, readSentArchive, sentConversations, type SentFlags } from '@/lib/mailbox'
+import { readSentFlags, setSentFlags, readPixelOpens, readSentMeta, readSentOrigins, setSentMetaOwner, listAccounts, readSentArchive, sentConversations, setSentJoinedTo, type SentFlags, type SentMeta } from '@/lib/mailbox'
 
 const SHARED_ADDRESS = BRAND.supportEmail.replace(/^.*<|>$/g, '').trim().toLowerCase()
 
@@ -81,7 +81,7 @@ export async function GET(req: Request) {
   // Ownership is the sender identity: the `from` address if it's an accessor's, else the
   // shared inbox (admin). This attributes historical sends (all from hello@) correctly.
   const accountAddresses = new Set(accounts.filter(entry => entry.address).map(entry => entry.address!.toLowerCase()))
-  const metaMap = sentMeta as Record<string, { owner: string | null; isAuto: boolean; inReplyTo: string | null }>
+  const metaMap = sentMeta as Record<string, SentMeta>
   const sentOwner = (email: SentEmail): string => {
     // An explicit assignment wins; otherwise the sender identity is the `from` address.
     const assigned = metaMap[email.id]?.owner
@@ -105,6 +105,7 @@ export async function GET(req: Request) {
       ...email,
       owner: sentOwner(email),
       inReplyTo: metaMap[email.id]?.inReplyTo ?? null,
+      joinedTo: metaMap[email.id]?.joinedTo ?? null,
       isAuto: isAutomated(email),
     }))
     .filter(email =>
@@ -140,7 +141,7 @@ export async function GET(req: Request) {
 export async function PATCH(req: Request) {
   const guard = await mailAuthGuard(req)
   if (guard) return guard
-  let body: { id?: string; ids?: string[]; owner?: string } & SentFlags
+  let body: { id?: string; ids?: string[]; owner?: string; joinedTo?: string } & SentFlags
   try {
     body = await req.json()
   } catch {
@@ -157,6 +158,12 @@ export async function PATCH(req: Request) {
     return NextResponse.json({ ok: true })
   }
 
+  if (typeof body.joinedTo === 'string' && body.joinedTo) {
+    const changeable = await changeableSentIds(await resolveAccount(req), [...ids, body.joinedTo])
+    if (!changeable.includes(body.joinedTo)) return NextResponse.json({ ok: false, error: 'Conversation not found' }, { status: 404 })
+    await Promise.all(ids.filter(id => changeable.includes(id) && id !== body.joinedTo).map(id => setSentJoinedTo(id, body.joinedTo!)))
+    return NextResponse.json({ ok: true })
+  }
   const flags: SentFlags = {}
   if (body.starred !== undefined) flags.starred = body.starred
   if (body.archived !== undefined) flags.archived = body.archived

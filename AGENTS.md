@@ -16,7 +16,7 @@ Decisions the owner has made (2026-11-05):
 - **Reply** goes to the sender of the message being answered (its Reply-To if set). Replying to a message we sent ourselves goes to the people it was sent to.
 - **Reply all** goes to that one message's sender, To and Cc, minus only the mailbox replying and the address you send as. Colleagues on the message stay on the reply. It never adds people from other messages in the conversation, and never anyone from Bcc.
 - **Forward** starts with no recipients and carries the original's attachments.
-- **Conversations**: a message joins the conversation it replies to (In-Reply-To and References, including replies to our own sent mail) and only while the subject stays the same. The same subject alone never joins messages. This is stricter than Gmail, which also joins a message with no reply headers when the subject and sender or recipients match within a week; the owner chose the stricter rule. Mail received before 5 November 2026, including the imported Google Workspace history (which kept no reply headers), keeps its earlier grouping: same subject and a shared company or person.
+- **Conversations**: a message joins the conversation it replies to (In-Reply-To and References, including replies to our own sent mail) and only while the subject stays the same. Mail received before 5 November 2026, including the imported Google Workspace history (which kept no reply headers), keeps its earlier grouping: same subject and a shared company or person. (The 5 November "same subject alone never joins" rule was replaced on 10 December 2026, see below.)
 - **Send delay** stays at 20 seconds by default (longer than Gmail's 5, within its 5 to 30 range), so Undo works.
 - **No recipient warnings**: whoever is typed into To, Cc or Bcc gets the mail, as in Gmail and Outlook.
 
@@ -47,3 +47,8 @@ Decisions the owner has made (2026-12-09):
 - **Collapse all**: a conversation of more than one message has Collapse all at the top, which becomes Expand all once every message is folded, as in Gmail.
 - **Forward all** leaves out a message's own forwarded copy of another message in the same conversation, so each message appears once.
 - **Reader buttons** (owner's choice, 2026-12-09): the buttons at the top of an open email are Reply, Reply all, Forward and, when it is a conversation of more than one message, Forward all, in Inbox and Sent. Forward all left the ⋮ menu for its button.
+
+Decisions the owner has made (2026-12-10):
+- **Fresh mail joins as in Gmail** (owner's choice, 2026-12-10; replaces the 5 November rule that the same subject alone never joins): a message with no reply headers joins the latest conversation with the same subject from the same sender address, when that message is at most 7 days older. This covers our own sends: the four "2027 RENEWAL OF FIRE/EXTRANEOUS PERILS" sends from info@ on 8 December, each to a different company, are one conversation. Another sender, another subject, or a gap of more than 7 days starts a new conversation.
+- **Past 7 days, ask**: when a conversation that began with no reply headers has an earlier one with the same subject and sender more than 7 days before it, the reader offers "Add to conversation" or "Keep separate". Gmail never offers this.
+- **Reply and Forward recipients stay as they are**: Reply, Reply all and Forward fill in recipients exactly as the 5 November decisions say, in joined conversations too.

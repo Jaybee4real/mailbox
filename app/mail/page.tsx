@@ -62,7 +62,7 @@ import qrcode from 'qrcode-generator'
 import Ticker, { TICKER_SPOTS, tickerDefault, tickerSettingsFrom, type TickerSettings, type TickerSpot } from './Ticker'
 import { dropForwardedRepeats, dropForwardedRepeatsText, splitQuotedTail, splitQuotedText } from './quoted'
 import { ATTACH_TOTAL_LIMIT_BYTES, carriedBytes, isEmbedded, overAttachmentTotal, referencedCids, resolveInlineImages } from '@/lib/attachments'
-import { applyThreadFlagDeltas, applyThreadMove, normalizeSubject, providerEmailId, sesLocalPart } from '@/lib/threads'
+import { applyThreadFlagDeltas, applyThreadMove, earlierConversation, freshJoins, normalizeSubject, providerEmailId, sesLocalPart } from '@/lib/threads'
 import { matchesInboxFilters, normalizeInboxFilters, type InboxFilter, type ListShow } from '@/lib/inbox-filters'
 import { FIRST_MESSAGE_REASON, isLookalikeReason } from '@/lib/risk'
 import { defaultSignature, fillSignature } from '@/lib/default-signature'
@@ -121,6 +121,7 @@ function writePending(key: string, value: object | null): void {
 }
 const LS_THEME_KEY = LS('theme')
 const LS_RAIL_KEY = LS('rail_collapsed')
+const LS_EARLIER_DISMISSED_KEY = LS('earlier_dismissed')
 const LS_LIST_W_KEY = LS('list_width')
 const LS_LIST_IDLE_W_KEY = LS('list_width_idle')
 const LS_SCALE_KEY = LS('ui_scale')
@@ -269,6 +270,7 @@ type SentEmail = {
   tracked?: boolean
   owner?: string
   inReplyTo?: string | null
+  joinedTo?: string | null
   /** Sent by the app itself — an invite, a reset, an auto-reply. */
   isAuto?: boolean
   /** Waiting out the send delay; it belongs in Sent with a countdown, not in Scheduled. */
@@ -4098,6 +4100,37 @@ export default function DevMailPage() {
   const threadIds = useCallback((id: string): string[] => threadCopies(id).map(member => member.id), [threadCopies])
   useEffect(() => { threadIdsRef.current = threadIds }, [threadIds])
 
+  const sentGroupRoot = useMemo(() => {
+    const parent = new Map<string, string>()
+    const find = (node: string): string => {
+      let root = node
+      while (parent.has(root) && parent.get(root) !== root) root = parent.get(root)!
+      parent.set(node, root)
+      return root
+    }
+    const union = (left: string, right: string) => {
+      const [rootLeft, rootRight] = [find(left), find(right)]
+      if (rootLeft !== rootRight) parent.set(rootRight, rootLeft)
+    }
+    const live = sentEmails.filter(sent => !sent.trashed)
+    const clean = (value?: string | null) => (value ?? '').replace(/[<>]/g, '').trim()
+    const byRef = new Map<string, string>()
+    for (const sent of live) {
+      find(sent.id)
+      byRef.set(sent.id, sent.id)
+      if (sent.providerId) byRef.set(sent.providerId, sent.id)
+    }
+    for (const sent of live) {
+      const answered = byRef.get(clean(sent.inReplyTo)) ?? byRef.get(sesLocalPart(clean(sent.inReplyTo)))
+      if (answered) union(answered, sent.id)
+      const joined = sent.joinedTo ? byRef.get(sent.joinedTo) : undefined
+      if (joined) union(joined, sent.id)
+    }
+    const joins = freshJoins(live.map(sent => ({ id: sent.id, sender: sent.from, subject: sent.subject, at: sent.createdAt, fresh: !clean(sent.inReplyTo) })))
+    for (const [joining, joined] of joins) union(joined, joining)
+    return new Map(live.map(sent => [sent.id, find(sent.id)]))
+  }, [sentEmails])
+
   const threadSentMembers = useCallback(
     (inboundId: string): SentEmail[] => {
       const members = threadMembers(inboundId)
@@ -4119,15 +4152,16 @@ export default function DevMailPage() {
       for (let grew = true; grew; ) {
         grew = false
         const ours = new Set([...joined].flatMap(sent => [sent.id, sent.providerId ?? '']).filter(Boolean))
+        const groups = new Set([...joined].map(sent => sentGroupRoot.get(sent.id)))
         for (const sent of live) {
-          if (joined.has(sent) || !ours.has(replyOf(sent))) continue
+          if (joined.has(sent) || !(ours.has(replyOf(sent)) || groups.has(sentGroupRoot.get(sent.id)))) continue
           joined.add(sent)
           grew = true
         }
       }
       return live.filter(sent => joined.has(sent))
     },
-    [threadMembers, sentEmails],
+    [threadMembers, sentEmails, sentGroupRoot],
   )
 
   // Merge inbound + our sent replies into one date-sorted conversation.
@@ -4142,36 +4176,27 @@ export default function DevMailPage() {
     [threadMembers, threadSentMembers],
   )
 
-  // The conversation a sent message belongs to: the inbound mail it answers or that
-  // answered it, and failing those, the chain of our own messages that answer each other.
+  // The conversation a sent message belongs to: the inbound mail it or one of its group
+  // answers or that answered them, and failing those, our own messages grouped together.
   const sentConversation = useCallback(
     (sent: SentEmail): ThreadItem[] => {
       const clean = (value?: string | null) => (value ?? '').replace(/[<>]/g, '').trim()
-      const replyTo = clean(sent.inReplyTo)
-      const anchor =
-        (replyTo && inboxEmails.find(entry => entry.id === replyTo || messageTokens(entry).includes(replyTo))) ||
-        (sent.providerId && inboxEmails.find(entry => messageTokens(entry).some(token => sesLocalPart(token) === sent.providerId)))
-      if (anchor) {
+      const root = sentGroupRoot.get(sent.id) ?? sent.id
+      const group = sentEmails.filter(entry => entry.id === sent.id || (!entry.trashed && sentGroupRoot.get(entry.id) === root))
+      for (const member of group) {
+        const replyTo = clean(member.inReplyTo)
+        const anchor =
+          (replyTo && inboxEmails.find(entry => entry.id === replyTo || messageTokens(entry).includes(replyTo))) ||
+          (member.providerId && inboxEmails.find(entry => messageTokens(entry).some(token => sesLocalPart(token) === member.providerId)))
+        if (!anchor) continue
         const items = unifiedThread(anchor.id)
         if (items.some(item => item.id === sent.id)) return items
       }
-      const byId = new Map(sentEmails.map(entry => [entry.id, entry]))
-      const rootOf = (entry: SentEmail): string => {
-        const seen = new Set<string>()
-        let current = entry
-        while (current.inReplyTo && byId.has(clean(current.inReplyTo)) && !seen.has(current.id)) {
-          seen.add(current.id)
-          current = byId.get(clean(current.inReplyTo))!
-        }
-        return current.id
-      }
-      const root = rootOf(sent)
-      return sentEmails
-        .filter(entry => !entry.trashed && rootOf(entry) === root)
+      return group
         .map(entry => ({ kind: 'sent' as const, id: entry.id, date: entry.createdAt, sent: entry }))
         .sort((left, right) => new Date(left.date).getTime() - new Date(right.date).getTime())
     },
-    [inboxEmails, sentEmails, unifiedThread],
+    [inboxEmails, sentEmails, sentGroupRoot, unifiedThread],
   )
 
   // Pull bodies for our own replies that are the newest message in a visible thread, so the
@@ -4475,6 +4500,106 @@ export default function DevMailPage() {
     () => (selectedSent ? sentConversation(selectedSent) : []),
     [selectedSent, sentConversation],
   )
+
+  const [earlierDismissed, setEarlierDismissed] = useState<string[]>([])
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(LS_EARLIER_DISMISSED_KEY) ?? '[]')
+      if (Array.isArray(saved)) setEarlierDismissed(saved.map(String))
+    } catch {}
+  }, [])
+  const dismissEarlier = (key: string) => {
+    const next = [...earlierDismissed.filter(entry => entry !== key), key].slice(-200)
+    setEarlierDismissed(next)
+    try {
+      localStorage.setItem(LS_EARLIER_DISMISSED_KEY, JSON.stringify(next))
+    } catch {}
+  }
+
+  const [inboxEarlier, setInboxEarlier] = useState<{ threadId: string; into: string; subject: string; latestAt: string; count: number } | null>(null)
+  const selectedThreadId = selectedInbound?.threadId ?? null
+  useEffect(() => {
+    setInboxEarlier(null)
+    if (!selectedThreadId) return
+    const controller = new AbortController()
+    fetch(`/api/mail/threads/earlier?threadId=${encodeURIComponent(selectedThreadId)}`, { headers: apiHeaders(), signal: controller.signal })
+      .then(response => response.json())
+      .then(data => {
+        if (data?.ok && data.earlier) setInboxEarlier({ threadId: selectedThreadId, into: data.earlier.threadId, subject: data.earlier.subject, latestAt: data.earlier.latestAt, count: data.earlier.count })
+      })
+      .catch(() => {})
+    return () => controller.abort()
+  }, [selectedThreadId, apiHeaders])
+
+  const sentEarlier = useMemo(() => {
+    const first = selectedSentConversation[0]
+    if (!selectedSent || first?.kind !== 'sent' || first.sent.inReplyTo || first.sent.joinedTo) return null
+    const own = sentGroupRoot.get(first.sent.id)
+    const candidates = sentEmails
+      .filter(entry => !entry.trashed && sentGroupRoot.get(entry.id) !== own)
+      .map(entry => ({ id: entry.id, sender: entry.from, subject: entry.subject, at: entry.createdAt, fresh: !entry.inReplyTo }))
+    const match = earlierConversation({ id: first.sent.id, sender: first.sent.from, subject: first.sent.subject, at: first.sent.createdAt, fresh: true }, candidates)
+    return match ? { from: first.sent.id, into: match.id, subject: match.subject, latestAt: match.at } : null
+  }, [selectedSent, selectedSentConversation, sentEmails, sentGroupRoot])
+
+  const joinEarlierInbox = async (offer: { threadId: string; into: string }) => {
+    const response = await fetch('/api/mail/threads/earlier', { method: 'POST', headers: apiHeaders(), body: JSON.stringify({ threadId: offer.threadId, into: offer.into }) }).catch(() => null)
+    const data = await response?.json().catch(() => null)
+    if (!data?.ok) {
+      setSentFlash('Could not add it to that conversation. Try again.')
+      window.setTimeout(() => setSentFlash(''), 2500)
+      return
+    }
+    setInboxEarlier(null)
+    setInboxEmails(list => list.map(item => (item.threadId === offer.threadId ? { ...item, threadId: offer.into } : item)))
+    const joined = await fetch(`/api/mail/inbox?thread=${encodeURIComponent(offer.into)}&limit=200`, { headers: apiHeaders() })
+      .then(result => result.json())
+      .catch(() => null)
+    if (joined?.ok && Array.isArray(joined.emails)) {
+      const fresh = joined.emails as InboundEmail[]
+      setInboxEmails(current => {
+        const seen = new Set(current.map(entry => entry.id))
+        return [...current, ...fresh.filter(entry => !seen.has(entry.id))]
+      })
+    }
+    threadsConfirmed.current.clear()
+    threadsFetch.current = null
+    void loadThreads()
+    setSentFlash('Added to the earlier conversation')
+    window.setTimeout(() => setSentFlash(''), 2500)
+  }
+
+  const joinEarlierSent = async (offer: { from: string; into: string }) => {
+    const response = await fetch('/api/mail/emails', { method: 'PATCH', headers: apiHeaders(), body: JSON.stringify({ ids: [offer.from], joinedTo: offer.into }) }).catch(() => null)
+    const data = await response?.json().catch(() => null)
+    if (!data?.ok) {
+      setSentFlash('Could not add it to that conversation. Try again.')
+      window.setTimeout(() => setSentFlash(''), 2500)
+      return
+    }
+    setSentEmails(list => list.map(item => (item.id === offer.from ? { ...item, joinedTo: offer.into } : item)))
+    void loadSent()
+    setSentFlash('Added to the earlier conversation')
+    window.setTimeout(() => setSentFlash(''), 2500)
+  }
+
+  const renderEarlierOffer = (offer: { key: string; subject: string; latestAt: string; join: () => void } | null) => {
+    if (!offer || earlierDismissed.includes(offer.key)) return null
+    const when = new Date(offer.latestAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+    return (
+      <div className={styles.earlierBanner} role="status">
+        <span>
+          An earlier conversation, <strong>{offer.subject}</strong>, from the same sender was last active on {when}. Add this to it?
+        </span>
+        <button type="button" className={styles.remoteShow} onClick={offer.join}>
+          Add to conversation
+        </button>
+        <button type="button" className={styles.earlierDismiss} onClick={() => dismissEarlier(offer.key)}>
+          Keep separate
+        </button>
+      </div>
+    )
+  }
 
   const answeredLoads = useRef(new Set<string>())
   const answeredRef = selectedSent?.inReplyTo ?? null
@@ -9125,6 +9250,8 @@ export default function DevMailPage() {
               </button>
             </div>
           )}
+          {inboxEarlier && inboxEarlier.threadId === inbound.threadId &&
+            renderEarlierOffer({ key: `inbox:${inboxEarlier.threadId}`, subject: inboxEarlier.subject, latestAt: inboxEarlier.latestAt, join: () => void joinEarlierInbox(inboxEarlier) })}
           {isThread || pendingHere.length > 0 || readerLayout === 'bubbles' ? (
             <div className={readerLayout === 'bubbles' ? styles.bubbles : styles.thread}>
               {isThread && readerLayout === 'list' && renderCollapseAll(unified)}
@@ -9735,6 +9862,8 @@ export default function DevMailPage() {
               </div>
             )
           })()}
+          {sentEarlier &&
+            renderEarlierOffer({ key: `sent:${sentEarlier.from}`, subject: sentEarlier.subject, latestAt: sentEarlier.latestAt, join: () => void joinEarlierSent(sentEarlier) })}
           {sentIsThread || sentPending.length > 0 ? (
             <div className={readerLayout === 'bubbles' ? styles.bubbles : styles.thread}>
               {sentIsThread && readerLayout === 'list' && renderCollapseAll(conversation)}
