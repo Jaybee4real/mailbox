@@ -606,13 +606,13 @@ function Toolbar({
   uploadImage,
   fonts = [],
   baseFont,
-  onDefaultFont,
+  onSetDefault,
 }: {
   editor: Editor
   uploadImage?: (file: File) => Promise<string>
   fonts?: string[]
   baseFont?: BaseFont
-  onDefaultFont?: (family: string) => void
+  onSetDefault?: (patch: Partial<BaseFont>) => void
 }) {
   const [pop, setPop] = useState<Pop>(null)
   const popRef = useRef<HTMLDivElement>(null)
@@ -622,6 +622,13 @@ function Toolbar({
   const defaultFamily = baseFont?.family || 'Arial'
   const defaultSize = (baseFont?.size || '15px').replace('px', '')
   const defaultSpacing = String(lineSpacingOf(baseFont))
+  const defaultAction = (patchFor: (value: string) => Partial<BaseFont> | false) =>
+    onSetDefault
+      ? (value: string) => {
+          const patch = value ? patchFor(value) : false
+          return patch ? { label: 'Set default', onSelect: () => onSetDefault(patch) } : null
+        }
+      : undefined
 
   useOutsideClose(Boolean(pop), () => setPop(null), [popRef])
   useEffect(() => {
@@ -660,14 +667,7 @@ function Toolbar({
           value={currentFamily}
           options={[{ value: '', label: `${defaultFamily} (default)`, closed: defaultFamily }, ...[...BUILTIN_FONTS, ...fonts.filter(font => !BUILTIN_FONTS.includes(font))].map(font => ({ value: font, label: font }))]}
           optionStyle={font => (font ? { fontFamily: `'${font}', Arial, sans-serif` } : {})}
-          optionAction={
-            onDefaultFont
-              ? font =>
-                  font && font !== defaultFamily
-                    ? { label: 'Set default', onSelect: () => onDefaultFont(font) }
-                    : null
-              : undefined
-          }
+          optionAction={defaultAction(font => font !== defaultFamily && { family: font })}
           onChange={family => {
             if (family) editor.chain().focus().setFontFamily(family).run()
             else editor.chain().focus().unsetFontFamily().run()
@@ -682,6 +682,7 @@ function Toolbar({
           editable
           value={(editor.getAttributes('textStyle').fontSize as string | undefined) ?? ''}
           options={[{ value: '', label: `${defaultSize} (default)`, closed: defaultSize }, ...FONT_SIZES.map(size => ({ value: size, label: size.replace('px', '') }))]}
+          optionAction={defaultAction(size => size.replace('px', '') !== defaultSize && { size })}
           onChange={raw => {
             const size = /^\d+(\.\d+)?$/.test(raw) ? `${raw}px` : raw
             if (!size || /default/i.test(size)) editor.chain().focus().unsetFontSize().run()
@@ -697,6 +698,7 @@ function Toolbar({
           editable
           value={editor.getAttributes('paragraph').lineSpacing ? String(editor.getAttributes('paragraph').lineSpacing) : ''}
           options={[{ value: '', label: `${defaultSpacing} (default)`, closed: defaultSpacing }, ...LINE_SPACINGS.map(spacing => ({ value: String(spacing), label: String(spacing) }))]}
+          optionAction={defaultAction(spacing => spacing !== defaultSpacing && { lineSpacing: Number(spacing) })}
           onChange={raw => {
             const spacing = parseFloat(raw)
             if (!raw.trim() || /default/i.test(raw)) editor.chain().focus().updateAttributes('paragraph', { lineSpacing: null }).run()
@@ -1017,7 +1019,7 @@ export default function RichEditor({
   requestHeaders,
   compact = false,
   onEditor,
-  onDefaultFont,
+  onSetDefault,
 }: {
   html: string
   onChange: (html: string) => void
@@ -1042,7 +1044,7 @@ export default function RichEditor({
   compact?: boolean
   /** Hands the editor out, so a tap elsewhere can focus it inside the same gesture and raise the keyboard. */
   onEditor?: (editor: Editor | null) => void
-  onDefaultFont?: (family: string) => void
+  onSetDefault?: (patch: Partial<BaseFont>) => void
 }) {
   const tools = Boolean(writing)
   const settings = writing ?? WRITING_DEFAULTS
@@ -1339,7 +1341,7 @@ export default function RichEditor({
       style={{ '--rte-font': fontStack(baseFont?.family ?? ''), '--rte-size': baseFont?.size || '15px', '--rte-lead': String(lineSpacingOf(baseFont)), '--rte-gap': paragraphGap(lineSpacingOf(baseFont)) } as React.CSSProperties}
     >
       {fontFaceCss && <style>{fontFaceCss}</style>}
-      {!compact && <Toolbar editor={editor} uploadImage={uploadImage} fonts={fonts} baseFont={baseFont} onDefaultFont={onDefaultFont} />}
+      {!compact && <Toolbar editor={editor} uploadImage={uploadImage} fonts={fonts} baseFont={baseFont} onSetDefault={onSetDefault} />}
       {tools && finding && (
         <div className={styles.rteFindBar} role="search">
           <input

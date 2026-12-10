@@ -5175,11 +5175,19 @@ export default function DevMailPage() {
     [settings, apiHeaders, loadThreads, loadCounts],
   )
 
-  const setDefaultFontFamily = (family: string) => {
-    saveSettings({ ...settings, defaultFont: { ...(settings.defaultFont ?? EMPTY_FONT), family } })
-    setSentFlash(`${family} is now your default font`)
+  const defaultFontNote = (patch: Partial<BaseFont>) =>
+    patch.family
+      ? `${patch.family} is now your default font`
+      : patch.size
+        ? `${patch.size.replace('px', '')} is now your default text size`
+        : `${patch.lineSpacing} is now your default line height`
+  const setDefaultFont = (patch: Partial<BaseFont>) => {
+    saveSettings({ ...settings, defaultFont: { ...(settings.defaultFont ?? EMPTY_FONT), ...patch } })
+    setSentFlash(defaultFontNote(patch))
     window.setTimeout(() => setSentFlash(''), 2500)
   }
+  const stageDefaultFont = (patch: Partial<BaseFont>) =>
+    setMailSettings(current => ({ ...current, defaultFont: { ...(current.defaultFont ?? EMPTY_FONT), ...patch } }))
 
   const writingSettings = useMemo(() => writingSettingsFrom(settings.writing), [settings.writing])
   const saveWriting = useCallback((next: WritingSettings) => saveSettings({ ...settings, writing: next }), [saveSettings, settings])
@@ -10122,7 +10130,7 @@ export default function DevMailPage() {
             isAdmin={isAdmin}
             onSubmit={() => void sendEmail()}
             requestHeaders={apiHeaders}
-            onDefaultFont={setDefaultFontFamily}
+            onSetDefault={setDefaultFont}
           />
         )}
         {compose.quoteHtml && !compose.campaign.kind && (
@@ -12021,6 +12029,7 @@ export default function DevMailPage() {
                   fonts={(settings.fonts ?? []).map(font => font.name)}
                   fontFaceCss={fontCss}
                   baseFont={defaultFont}
+                  onSetDefault={stageDefaultFont}
                 />
               </div>
               {logoMsg && <p className={styles.pwBad} role="status">{logoMsg}</p>}
@@ -12124,6 +12133,7 @@ export default function DevMailPage() {
                     fonts={(settings.fonts ?? []).map(font => font.name)}
                     fontFaceCss={fontCss}
                     baseFont={defaultFont}
+                    onSetDefault={stageDefaultFont}
                   />
                 </div>
                 {logoMsg && <p className={styles.pwBad} role="status">{logoMsg}</p>}
