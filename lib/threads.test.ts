@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { applyThreadFlagDeltas, applyThreadMove, referencedIds, sesLocalPart } from './threads.ts'
+import { applyThreadFlagDeltas, applyThreadMove, referencedIds, sesLocalPart, sesMessageId } from './threads.ts'
 
 type Counts = {
   threadId: string
@@ -112,3 +112,7 @@ assert.equal(movedToArchive.starredCount, 1, 'and keeps the star')
 assert.equal(applyThreadMove(conversation, {}), conversation)
 
 console.log('threads: ok')
+
+assert.equal(sesMessageId('011001a24fee0ed1-abc-000000', 'eu-north-1'), '<011001a24fee0ed1-abc-000000@eu-north-1.amazonses.com>', 'our sends are named by the Message-ID SES gave them')
+assert.equal(sesMessageId('0100abc', 'us-east-1'), '<0100abc@email.amazonses.com>')
+assert.equal(sesLocalPart(sesMessageId('011001a24fee0ed1-abc-000000')), '011001a24fee0ed1-abc-000000')

@@ -27,6 +27,11 @@ export function referencedIds(threadMeta: unknown): string[] {
   return [...new Set(tokens.map(token => token.replace(/[<>]/g, '').trim()).filter(Boolean))]
 }
 
+/** The Message-ID SES gives a message it sends, written the way Vela writes it. */
+export function sesMessageId(localPart: string, region = process.env.AWS_SES_REGION ?? 'eu-north-1'): string {
+  return `<${localPart}@${region === 'us-east-1' ? 'email' : region}.amazonses.com>`
+}
+
 export const sesLocalPart = (messageId: string): string => messageId.replace(/[<>]/g, '').trim().split('@')[0]
 
 /** Readable and deterministic: the normalised subject plus the day the thread began. */

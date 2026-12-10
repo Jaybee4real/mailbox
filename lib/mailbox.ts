@@ -14,7 +14,7 @@ import { hashPassword } from './password'
 import { duration, type ParsedQuery } from '@/app/mail/search'
 import { turso, tursoBatch, tursoQuery } from './turso'
 import { bodyCacheEnabled, bodyCacheFull, cachedBody, isBodyCached, storeBody } from './body-cache'
-import { referencedIds, sesLocalPart, subjectKey, threadIdFor } from './threads'
+import { referencedIds, sesLocalPart, sesMessageId, subjectKey, threadIdFor } from './threads'
 import { advancedFilters, inboxFiltersSql, listShowSql, normalizeInboxFilters, prioritySenders, prioritySql, type InboxFilter, type ListShow } from './inbox-filters'
 import { impersonationReasons, judgeMessage, raiseRisk, senderDomainOf, type Risk, type RiskJudgement, type RiskSignals, type SenderStanding } from './risk'
 import type { ShareAccess, ShareSettings } from './share-policy'
@@ -1030,6 +1030,41 @@ export type ThreadRow = {
   snoozedUntil: string | null
 }
 
+/** What a reply names as its parent: one of our sends by the Message-ID it went out with, never our row id. */
+export async function replyMessageId(ref: string): Promise<string> {
+  const bare = ref.replace(/[<>]/g, '').trim()
+  if (bare.includes('@')) return `<${bare}>`
+  const rows = await db()`SELECT provider_id FROM mail_sent WHERE id = ${bare} LIMIT 1`
+  const providerId = rows[0]?.provider_id
+  return providerId ? sesMessageId(String(providerId)) : `<${bare}>`
+}
+
+/** A reference to one of our sends also stands for the Message-ID it went out with and the message it answered. */
+async function followSentReplies(refs: string[]): Promise<{ wanted: string[]; answeredSends: string[] }> {
+  const wanted = new Set(refs)
+  const answeredSends = new Set<string>()
+  let frontier = refs
+  for (let depth = 0; depth < 8 && frontier.length; depth++) {
+    const sends = await tagged(db(), `
+      SELECT s.id, s.provider_id, m.in_reply_to FROM mail_sent s LEFT JOIN mail_sent_meta m ON m.email_id = s.id
+      WHERE s.id IN (SELECT value FROM json_each(?)) OR s.provider_id IN (SELECT value FROM json_each(?))`,
+      [JSON.stringify(frontier), JSON.stringify(frontier.map(sesLocalPart))])
+    const next: string[] = []
+    for (const send of sends) {
+      const providerId = send.provider_id ? String(send.provider_id) : ''
+      if (providerId) answeredSends.add(providerId.toLowerCase())
+      const linked = [String(send.id), providerId && sesMessageId(providerId).replace(/[<>]/g, ''), String(send.in_reply_to ?? '').replace(/[<>]/g, '').trim()]
+      for (const ref of linked) {
+        if (!ref || wanted.has(ref)) continue
+        wanted.add(ref)
+        next.push(ref)
+      }
+    }
+    frontier = next
+  }
+  return { wanted: [...wanted], answeredSends: [...answeredSends] }
+}
+
 /**
  * Pick or create the thread for a message, the way Gmail does: a message joins the
  * conversation it answers, found through its In-Reply-To and References headers, and only
@@ -1037,31 +1072,75 @@ export type ThreadRow = {
  * message, so a reference to one of our sends is followed to the message that send answered.
  */
 export async function assignThread(row: { id: string; owner: string; subject: string; receivedAt: string }): Promise<string> {
+  const parent = await parentThread(row)
+  if (parent) return parent
+  const key = subjectKey(row.subject ?? '')
+  if (!key) return threadIdFor('', row.receivedAt, row.id)
+  const fresh = threadIdFor(key, row.receivedAt, row.id)
+  const taken = await db()`SELECT 1 FROM mail_threads WHERE owner = ${row.owner.toLowerCase()} AND thread_id = ${fresh} LIMIT 1`
+  return taken.length ? `${fresh}#${row.id}` : fresh
+}
+
+async function parentThread(row: { id: string; owner: string; subject: string }, outside?: string): Promise<string | null> {
   const sql = db()
-  const owner = row.owner.toLowerCase()
   const key = subjectKey(row.subject ?? '')
   const own = await sql`SELECT thread_meta FROM mail_inbox WHERE id = ${row.id}`
   const refs = referencedIds(own[0]?.thread_meta)
-  if (refs.length) {
-    const viaSent = await sql`
-      SELECT m.in_reply_to FROM mail_sent s JOIN mail_sent_meta m ON m.email_id = s.id
-      WHERE s.provider_id IN (SELECT value FROM json_each(${JSON.stringify(refs.map(sesLocalPart))}))
-        AND m.in_reply_to IS NOT NULL`
-    const answered = viaSent.map(entry => String(entry.in_reply_to).replace(/[<>]/g, '').trim()).filter(Boolean)
-    const wanted = [...new Set([...refs, ...answered])]
-    const parents = await sql`
-      SELECT thread_id, subject, received_at FROM mail_inbox
-      WHERE lower(owner) = ${owner} AND thread_id IS NOT NULL AND id != ${row.id}
-        AND (json_extract(thread_meta, '$."message-id"') IN (SELECT '<' || value || '>' FROM json_each(${JSON.stringify(wanted)}))
-          OR id IN (SELECT value FROM json_each(${JSON.stringify(wanted)})))
-      ORDER BY received_at DESC LIMIT 20`
-    const parent = parents.find(entry => subjectKey(String(entry.subject ?? '')) === key)
-    if (parent) return String(parent.thread_id)
+  if (!refs.length) return null
+  const { wanted, answeredSends } = await followSentReplies(refs)
+  const parents = await tagged(sql, `
+    SELECT thread_id, subject, received_at FROM mail_inbox
+    WHERE lower(owner) = ? AND thread_id IS NOT NULL AND id != ? AND thread_id != ?
+      AND (json_extract(thread_meta, '$."message-id"') IN (SELECT '<' || value || '>' FROM json_each(?))
+        OR id IN (SELECT value FROM json_each(?))
+        OR ${REPLY_LOCAL_PART} IN (SELECT value FROM json_each(?)))
+    ORDER BY received_at ${outside ? 'ASC' : 'DESC'} LIMIT 20`,
+    [row.owner.toLowerCase(), row.id, outside ?? '', JSON.stringify(wanted), JSON.stringify(wanted), JSON.stringify(answeredSends)])
+  const parent = parents.find(entry => subjectKey(String(entry.subject ?? '')) === key)
+  return parent ? String(parent.thread_id) : null
+}
+
+/**
+ * Replies from Sent once named our row id instead of the Message-ID people saw, so they and
+ * every answer after them began a new conversation. Each such thread moves, whole, into the one it answers.
+ */
+export async function rejoinSplitReplies(options: { apply: boolean; since: string; after?: string; limit: number }): Promise<{
+  checked: number
+  joined: number
+  examples: Array<{ owner: string; from: string; into: string; messages: number }>
+  next: string | null
+}> {
+  await ensureMailSchema()
+  const sql = db()
+  const threads = await tagged(sql, `
+    SELECT owner, thread_id, first_at FROM mail_threads
+    WHERE first_at >= ? AND (first_at || '|' || owner || '|' || thread_id) > ?
+    ORDER BY first_at, owner, thread_id LIMIT ?`,
+    [options.since, options.after ?? '', options.limit])
+  const examples: Array<{ owner: string; from: string; into: string; messages: number }> = []
+  for (const thread of threads) {
+    const owner = String(thread.owner)
+    const threadId = String(thread.thread_id)
+    const first = await sql`
+      SELECT id, subject FROM mail_inbox WHERE lower(owner) = ${owner} AND thread_id = ${threadId}
+      ORDER BY received_at ASC, id ASC LIMIT 1`
+    if (!first.length) continue
+    const into = await parentThread({ id: String(first[0].id), owner, subject: String(first[0].subject ?? '') }, threadId)
+    if (!into) continue
+    const members = await sql`SELECT COUNT(*) AS n FROM mail_inbox WHERE lower(owner) = ${owner} AND thread_id = ${threadId}`
+    examples.push({ owner, from: threadId, into, messages: Number(members[0]?.n ?? 0) })
+    if (!options.apply) continue
+    await sql`UPDATE mail_inbox SET thread_id = ${into} WHERE lower(owner) = ${owner} AND thread_id = ${threadId}`
+    await refreshThread(owner, into)
+    await refreshThread(owner, threadId)
   }
-  if (!key) return threadIdFor('', row.receivedAt, row.id)
-  const fresh = threadIdFor(key, row.receivedAt, row.id)
-  const taken = await sql`SELECT 1 FROM mail_threads WHERE owner = ${owner} AND thread_id = ${fresh} LIMIT 1`
-  return taken.length ? `${fresh}#${row.id}` : fresh
+  const last = threads.at(-1)
+  return {
+    checked: threads.length,
+    joined: examples.length,
+    examples: examples.slice(0, 50),
+    next: threads.length === options.limit && last ? `${last.first_at}|${last.owner}|${last.thread_id}` : null,
+  }
 }
 
 /** Recompute one thread's summary from its members. Idempotent, so every write path can call it. */

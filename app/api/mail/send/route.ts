@@ -4,7 +4,7 @@ import { NextResponse } from 'next/server'
 import { providerConfigProblem, sendMail } from '@/lib/mail-provider'
 import { mailAuthGuard, resolveAccount } from '@/lib/dev-auth'
 import { presign } from '@/lib/r2'
-import { listAccounts, recordContact, recordPixel, recordSentMeta, recordSentMessage, recordSentOrigin } from '@/lib/mailbox'
+import { listAccounts, recordContact, recordPixel, recordSentMeta, recordSentMessage, recordSentOrigin, replyMessageId } from '@/lib/mailbox'
 import { originHeaders, visitorContext } from '@/lib/client-context'
 import { scheduleSend } from '@/lib/scheduled'
 import { outgoingBody, shouldTrackOpens } from '@/lib/email-html'
@@ -187,9 +187,7 @@ export async function POST(req: Request) {
 
   // Thread the reply: In-Reply-To/References point at the inbound Message-ID so the
   // recipient's client threads it, and so future replies chain back to this conversation.
-  const inReplyToId = body.inReplyTo?.trim()
-    ? `<${body.inReplyTo.trim().replace(/[<>]/g, '')}>`
-    : null
+  const inReplyToId = body.inReplyTo?.trim() ? await replyMessageId(body.inReplyTo) : null
 
   const fromEmail = from.replace(/^.*<|>$/g, '').trim()
   const fromName = from.includes('<') ? from.slice(0, from.indexOf('<')).replace(/["']/g, '').trim() : undefined
