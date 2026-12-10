@@ -3,6 +3,7 @@
 import { CLIENT_BRAND } from '@/lib/brand.client'
 import { use, useCallback, useEffect, useState } from 'react'
 import styles from './share.module.css'
+import StatusScene from '@/app/StatusScene'
 
 const brandStyle = { '--brand-accent': CLIENT_BRAND.accent } as React.CSSProperties
 
@@ -187,12 +188,12 @@ export default function SharePage({ params }: { params: Promise<{ id: string }> 
     return (
       <main className={styles.wrap} style={brandStyle}>
         <div className={styles.card}>
-          <span className={styles.mark} aria-hidden />
-          <h1 className={styles.title}>This link is no longer available</h1>
-          <p className={styles.sub}>
-            It may have expired, been used its allowed number of times, or been withdrawn by
-            whoever sent it. Ask them for a new one.
-          </p>
+          <StatusScene compact kind="expired" eyebrow={CLIENT_BRAND.legalName} title="This link is no longer available" accent={CLIENT_BRAND.accent}>
+            <p>
+              It may have expired, been used its allowed number of times, or been withdrawn by
+              whoever sent it. Ask them for a new one.
+            </p>
+          </StatusScene>
         </div>
       </main>
     )

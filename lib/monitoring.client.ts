@@ -31,6 +31,12 @@ export async function startErrorReporting(): Promise<void> {
   })
 }
 
+export async function reportError(error: unknown): Promise<void> {
+  if (!errorsStarted) return
+  const Sentry = await import('@sentry/nextjs')
+  Sentry.captureException(error)
+}
+
 export async function startProductAnalytics(): Promise<void> {
   const key = setting('POSTHOG_KEY')
   if (analyticsStarted || !key || !live()) return

@@ -1,0 +1,343 @@
+.page,
+.scene {
+  --status-accent: #6d28d9;
+  --status-bg: oklch(0.985 0.004 300);
+  --status-ink: oklch(0.22 0.02 300);
+  --status-muted: oklch(0.47 0.02 300);
+  --status-paper: oklch(0.995 0.004 85);
+  --status-line: oklch(0.84 0.012 300);
+  --status-faint: oklch(0.9 0.01 300);
+  --status-ink-accent: var(--status-accent);
+}
+
+@media (prefers-color-scheme: dark) {
+  .page,
+  .scene:not(.sceneCompact) {
+    --status-bg: oklch(0.15 0.012 300);
+    --status-ink: oklch(0.95 0.008 300);
+    --status-muted: oklch(0.72 0.02 300);
+    --status-paper: oklch(0.23 0.014 300);
+    --status-line: oklch(0.38 0.02 300);
+    --status-faint: oklch(0.3 0.016 300);
+    --status-ink-accent: color-mix(in oklch, var(--status-accent) 62%, white);
+  }
+}
+
+.page {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 32px 24px;
+  background:
+    radial-gradient(60rem 30rem at 85% -10%, color-mix(in oklch, var(--status-accent) 9%, transparent), transparent 70%),
+    var(--status-bg);
+  color: var(--status-ink);
+  font-family: Calibri, Carlito, 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif;
+}
+
+.scene {
+  width: 100%;
+  color: var(--status-ink);
+  max-width: 880px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  gap: 28px;
+}
+
+@media (min-width: 760px) {
+  .scene:not(.sceneCompact) .art {
+    transform: scale(1.22);
+    transform-origin: 50% 50%;
+  }
+  .scene {
+    grid-template-columns: 360px minmax(0, 1fr);
+    justify-items: start;
+    align-items: center;
+    gap: 56px;
+  }
+}
+
+.sceneCompact {
+  max-width: 420px;
+  grid-template-columns: minmax(0, 1fr) !important;
+  justify-items: center !important;
+  gap: 18px;
+  text-align: center;
+}
+
+.sceneCompact .actions { justify-content: center; }
+
+.art {
+  position: relative;
+  width: 300px;
+  height: 230px;
+  flex-shrink: 0;
+}
+
+.sceneCompact .art {
+  transform: scale(0.82);
+  margin: -20px 0 -24px;
+}
+
+.envelope {
+  position: absolute;
+  left: 30px;
+  top: 46px;
+  width: 240px;
+  height: 150px;
+  filter: drop-shadow(0 18px 30px color-mix(in oklch, var(--status-ink) 14%, transparent));
+  animation: settle 0.7s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.envelopeArt {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.paper {
+  fill: var(--status-paper);
+  stroke: var(--status-line);
+  stroke-width: 1.5;
+}
+
+.airmail {
+  fill: none;
+  stroke: color-mix(in oklch, var(--status-ink-accent) 45%, transparent);
+  stroke-width: 3;
+  stroke-dasharray: 9 7;
+}
+
+.postmark {
+  fill: none;
+  stroke: var(--status-faint);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.address rect { fill: var(--status-faint); }
+
+.strike {
+  fill: none;
+  stroke: var(--status-ink-accent);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-dasharray: 150;
+  stroke-dashoffset: 150;
+  animation: draw 0.5s cubic-bezier(0.16, 1, 0.3, 1) 0.95s forwards;
+}
+
+.stamp {
+  position: absolute;
+  top: 12px;
+  right: 14px;
+  width: 44px;
+  height: 52px;
+  padding: 4px;
+  background:
+    radial-gradient(circle, var(--status-paper) 1.9px, transparent 2.3px) -1px -1px / 6px 6px,
+    color-mix(in oklch, var(--status-accent) 18%, var(--status-paper));
+  transform: rotate(4deg);
+}
+
+.stampMark {
+  display: block;
+  width: 100%;
+  height: 100%;
+  position: relative;
+  background: color-mix(in oklch, var(--status-accent) 12%, var(--status-paper));
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--status-accent) 30%, transparent);
+}
+
+.stampMark::after {
+  content: '';
+  position: absolute;
+  inset: 7px;
+  background: var(--status-ink-accent);
+  mask: var(--brand-mark, url('/brand/mark.png')) no-repeat center / contain;
+  -webkit-mask: var(--brand-mark, url('/brand/mark.png')) no-repeat center / contain;
+}
+
+[data-mark-style='image'] .stampMark::after {
+  background: var(--brand-mark, url('/brand/mark.png')) no-repeat center / contain;
+  mask: none;
+  -webkit-mask: none;
+}
+
+.rubber {
+  position: absolute;
+  right: 4px;
+  bottom: 18px;
+  padding: 3px;
+  border: 2.5px solid var(--status-ink-accent);
+  border-radius: 9px;
+  color: var(--status-ink-accent);
+  transform: rotate(-14deg);
+  mask: repeating-linear-gradient(115deg, #000 0 3px, rgb(0 0 0 / 0.78) 3px 4px);
+  -webkit-mask: repeating-linear-gradient(115deg, #000 0 3px, rgb(0 0 0 / 0.78) 3px 4px);
+  animation: thunk 0.55s cubic-bezier(0.16, 1, 0.3, 1) 0.35s both;
+}
+
+.rubber span {
+  display: block;
+  padding: 6px 12px;
+  border: 1.5px solid currentColor;
+  border-radius: 6px;
+  font: 700 13px/1 ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.art_jammed .envelope {
+  top: 36px;
+  clip-path: inset(30px -40px -60px -40px);
+  transform-origin: 50% 30px;
+  animation: settle 0.7s cubic-bezier(0.16, 1, 0.3, 1) both, jiggle 5s cubic-bezier(0.37, 0, 0.63, 1) 1.2s infinite;
+}
+
+.art_jammed .envelopeArt { transform: translateY(-6px) rotate(3deg); }
+
+.slot {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  top: 52px;
+  height: 16px;
+  border-radius: 8px;
+  background: linear-gradient(to bottom, oklch(0.08 0.01 300), oklch(0.2 0.012 300));
+  box-shadow:
+    0 0 0 7px color-mix(in oklch, var(--status-line) 85%, var(--status-bg)),
+    0 0 0 8px color-mix(in oklch, var(--status-muted) 35%, transparent),
+    0 12px 20px -8px color-mix(in oklch, black 45%, transparent);
+  z-index: 1;
+}
+
+.art_jammed .rubber { bottom: 8px; }
+
+.art_expired .postmark { stroke: color-mix(in oklch, var(--status-accent) 30%, var(--status-faint)); }
+
+.copy {
+  max-width: 34rem;
+  min-width: 0;
+  animation: rise 0.6s cubic-bezier(0.16, 1, 0.3, 1) 0.1s both;
+}
+
+.eyebrow {
+  margin: 0 0 10px;
+  font: 600 12px/1 ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--status-ink-accent);
+}
+
+.title {
+  margin: 0;
+  font: 400 clamp(32px, 5vw, 46px)/1.08 Georgia, 'Times New Roman', serif;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+
+.sceneCompact .title { font-size: 26px; }
+
+.body {
+  margin-top: 14px;
+  font-size: 16px;
+  line-height: 1.55;
+  color: var(--status-muted);
+  text-wrap: pretty;
+}
+
+.body p { margin: 0 0 8px; }
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 24px;
+}
+
+.primary,
+.secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 42px;
+  padding: 0 18px;
+  border-radius: 10px;
+  font: 600 14px/1 inherit;
+  font-family: inherit;
+  text-decoration: none;
+  cursor: pointer;
+  transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.18s, border-color 0.18s;
+}
+
+.primary {
+  border: 0;
+  background: var(--status-accent);
+  color: oklch(0.99 0.003 300);
+}
+
+.primary:hover { background: color-mix(in oklch, var(--status-accent) 86%, black); }
+
+.secondary {
+  border: 1px solid var(--status-line);
+  background: transparent;
+  color: var(--status-ink);
+}
+
+.secondary:hover { border-color: var(--status-muted); }
+
+.primary:active,
+.secondary:active { transform: scale(0.97); }
+
+.primary:focus-visible,
+.secondary:focus-visible {
+  outline: 2px solid var(--status-ink-accent);
+  outline-offset: 3px;
+}
+
+.footnote {
+  margin: 22px 0 0;
+  font: 400 12px/1.4 ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
+  color: var(--status-muted);
+}
+
+@keyframes settle {
+  from { opacity: 0; transform: translate3d(0, 14px, 0); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes rise {
+  from { opacity: 0; transform: translate3d(0, 10px, 0); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes thunk {
+  from { opacity: 0; transform: rotate(-26deg) scale(1.8); }
+  to { opacity: 1; transform: rotate(-14deg) scale(1); }
+}
+
+@keyframes draw {
+  to { stroke-dashoffset: 0; }
+}
+
+@keyframes jiggle {
+  0%, 84%, 100% { transform: none; }
+  88% { transform: rotate(-1.6deg); }
+  92% { transform: rotate(1.2deg); }
+  96% { transform: rotate(-0.5deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .envelope,
+  .copy,
+  .rubber,
+  .strike,
+  .art_jammed .envelope {
+    animation: none;
+  }
+  .strike { stroke-dashoffset: 0; }
+}
