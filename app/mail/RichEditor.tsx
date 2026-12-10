@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
-import { EditorContent, Extension, NodeViewWrapper, ReactNodeViewRenderer, useEditor, type Editor, type NodeViewProps } from '@tiptap/react'
+import { EditorContent, Extension, Mark, NodeViewWrapper, ReactNodeViewRenderer, useEditor, type Editor, type NodeViewProps } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import Underline from '@tiptap/extension-underline'
 import Link from '@tiptap/extension-link'
@@ -25,7 +25,7 @@ import { fillTemplate, type MailTemplate, type TemplateContext } from './writing
 import { Spelling, spellingKey, suggestSpelling } from './writing/spelling'
 import { Grammar, grammarIgnoreKey, grammarKey } from './writing/grammar'
 import { FindReplace, findKey, findMatches, findState } from './writing/find'
-import { cleanPastedHtml } from './writing/paste'
+import { cleanPastedHtml, cssPixels, preparePastedHtml } from './writing/paste'
 import WritingPanel from './writing/WritingPanel'
 import { LiveStore, live } from './writing/live'
 
@@ -978,6 +978,51 @@ const LineSpacing = Extension.create({
   },
 })
 
+const ParagraphIndent = Extension.create({
+  name: 'paragraphIndent',
+  addGlobalAttributes() {
+    return [
+      {
+        types: ['paragraph', 'heading'],
+        attributes: {
+          indent: {
+            default: null,
+            parseHTML: (element: HTMLElement) => {
+              const value = cssPixels(element.style.marginLeft || element.style.paddingLeft)
+              return value && value > 0 && value <= 400 ? value : null
+            },
+            renderHTML: (attributes: Record<string, unknown>) =>
+              attributes.indent ? { style: `padding-left:${attributes.indent}px;` } : {},
+          },
+          firstLineIndent: {
+            default: null,
+            parseHTML: (element: HTMLElement) => {
+              const value = cssPixels(element.style.textIndent)
+              return value && Math.abs(value) <= 200 ? value : null
+            },
+            renderHTML: (attributes: Record<string, unknown>) =>
+              attributes.firstLineIndent ? { style: `text-indent:${attributes.firstLineIndent}px;` } : {},
+          },
+        },
+      },
+    ]
+  },
+})
+
+const Superscript = Mark.create({
+  name: 'superscript',
+  excludes: 'subscript',
+  parseHTML: () => [{ tag: 'sup' }, { style: 'vertical-align', getAttrs: value => (value === 'super' ? {} : false) }],
+  renderHTML: () => ['sup', 0],
+})
+
+const Subscript = Mark.create({
+  name: 'subscript',
+  excludes: 'superscript',
+  parseHTML: () => [{ tag: 'sub' }, { style: 'vertical-align', getAttrs: value => (value === 'sub' ? {} : false) }],
+  renderHTML: () => ['sub', 0],
+})
+
 type Suggestion = {
   kind: 'spelling' | 'repeat' | 'grammar'
   word: string
@@ -1061,6 +1106,19 @@ export default function RichEditor({
   const [wordCount, setWordCount] = useState(0)
   const [pasted, setPasted] = useState(false)
   const pastingRef = useRef(false)
+  const pasteMeasure = (): [(text: string, font?: string) => number, number] => {
+    const surface = editorRef.current?.view.dom
+    const computed = surface ? getComputedStyle(surface) : null
+    const fontPx = parseFloat(computed?.fontSize ?? '') || 15
+    const context = document.createElement('canvas').getContext('2d')
+    const editorFont = computed ? `${computed.fontSize} ${computed.fontFamily}` : `${fontPx}px sans-serif`
+    const measure = (text: string, font?: string) => {
+      if (!context) return text.length * fontPx * 0.5
+      context.font = font ?? editorFont
+      return context.measureText(text).width
+    }
+    return [measure, fontPx]
+  }
   const pastedTimer = useRef<number | undefined>(undefined)
   useEffect(() => () => window.clearTimeout(pastedTimer.current), [])
   const [, setTick] = useState(0)
@@ -1160,6 +1218,9 @@ export default function RichEditor({
       FontFamily,
       FontSize,
       LineSpacing,
+      ParagraphIndent,
+      Superscript,
+      Subscript,
       LiveStore,
       TabKey,
       WritingAssist,
@@ -1196,7 +1257,10 @@ export default function RichEditor({
         pastingRef.current = true
         return placeImages(Array.from(event.clipboardData?.files ?? []))
       },
-      transformPastedHTML: pasted => (settingsRef.current.cleanPaste ? cleanPastedHtml(pasted) : pasted),
+      transformPastedHTML: pasted => {
+        const laidOut = preparePastedHtml(pasted, ...pasteMeasure())
+        return settingsRef.current.cleanPaste ? cleanPastedHtml(laidOut) : laidOut
+      },
       handleClick: (_view, pos, event) => {
         const target = (event.target as HTMLElement | null)?.closest('[data-kind]') as HTMLElement | null
         if (!target) {
