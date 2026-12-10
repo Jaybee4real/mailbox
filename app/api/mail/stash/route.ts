@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server'
 import { mailAuthGuard, resolveAccount } from '@/lib/dev-auth'
-import { deleteDraftIn, deleteStash, listAccounts, readDraftsFor, readStash, upsertStash } from '@/lib/mailbox'
+import { deleteDraftIn, deleteStash, listAccounts, outgoingKeysInUse, readDraftData, readDraftsFor, readStash, upsertStash } from '@/lib/mailbox'
+import { outgoingKeysIn, releaseOutgoing } from '@/lib/outgoing'
+import { deleteObject } from '@/lib/r2'
 import { readsAllInboxes } from '@/lib/scope'
 
 export const runtime = 'nodejs'
@@ -25,6 +27,12 @@ async function draftMailboxes(req: Request): Promise<{ own: string; openable: st
     .filter(entry => entry.status === 'active' && entry.address)
     .map(entry => entry.address!.toLowerCase())
   return { own, openable: [...new Set([own, ...addresses])] }
+}
+
+async function releaseDropped(before: unknown[], after: unknown): Promise<void> {
+  const kept = new Set(outgoingKeysIn(after))
+  const dropped = outgoingKeysIn(before).filter(key => !kept.has(key))
+  if (dropped.length) await releaseOutgoing(dropped, { inUse: outgoingKeysInUse, remove: deleteObject }).catch(() => [])
 }
 
 function pickMailbox(requested: string | null | undefined, scope: { own: string; openable: string[] }): string | null {
@@ -65,8 +73,10 @@ export async function PUT(req: Request) {
     const scope = await draftMailboxes(req)
     const mailbox = pickMailbox(body.mailbox, scope)
     if (!mailbox) return NextResponse.json({ ok: false, error: 'You cannot save drafts in that mailbox' }, { status: 403 })
+    const before = await readDraftData(scope.openable, body.id)
     await deleteDraftIn(scope.openable.filter(entry => entry !== mailbox), body.id)
     await upsertStash(mailbox, 'draft', body.id, body.data ?? null)
+    await releaseDropped(before, body.data)
     return NextResponse.json({ ok: true, mailbox })
   }
   await upsertStash(await ownerOf(req), body.kind, body.id, body.data ?? null)
@@ -83,7 +93,10 @@ export async function DELETE(req: Request) {
     return NextResponse.json({ ok: false, error: 'kind and id are required' }, { status: 400 })
   }
   if (kind === 'draft') {
-    await deleteDraftIn((await draftMailboxes(req)).openable, id)
+    const { openable } = await draftMailboxes(req)
+    const before = await readDraftData(openable, id)
+    await deleteDraftIn(openable, id)
+    await releaseDropped(before, null)
     return NextResponse.json({ ok: true })
   }
   await deleteStash(await ownerOf(req), kind, id)
