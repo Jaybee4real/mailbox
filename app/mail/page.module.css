@@ -8609,7 +8609,12 @@ button.threadPendingChip {
 .fontInput { flex: 1 1 160px; height: 34px; padding: 0 10px; border: 1px solid var(--nc-field-line, var(--nc-line-1)); border-radius: 8px; background: var(--nc-ink-1); color: var(--nc-fg-1); font: 500 13px/1 var(--nc-font-sans); }
 .fontUpload { height: 34px; display: inline-flex; align-items: center; padding: 0 12px; border: 1px solid var(--nc-line-1); border-radius: 8px; font: 500 13px/1 var(--nc-font-sans); color: var(--nc-fg-1); cursor: pointer; }
 
-.selectEditable { padding: 0 6px 0 8px; gap: 6px; }
+.selectEditable {
+  padding: 0 6px 0 8px;
+  gap: 6px;
+  cursor: pointer;
+}
+.selectEditable .selectInput { cursor: text; }
 .selectBtn .selectInput {
   width: 3.5em;
   min-width: 0;

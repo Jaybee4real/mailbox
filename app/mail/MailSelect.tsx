@@ -79,6 +79,7 @@ export default function MailSelect({
   const [typed, setTyped] = useState<string | null>(null)
   const wrapRef = useRef<HTMLSpanElement>(null)
   const anchorRef = useRef<HTMLElement>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
 
   useOutsideClose(open, () => setOpen(false), [wrapRef])
   useEffect(() => {
@@ -109,15 +110,26 @@ export default function MailSelect({
   return (
     <span className={styles.select} ref={wrapRef}>
       {editable ? (
-        <span ref={anchorRef as React.RefObject<HTMLSpanElement>} className={`${styles.selectBtn} ${styles.selectEditable} ${buttonClassName ?? ''}`}>
+        <span
+          ref={anchorRef as React.RefObject<HTMLSpanElement>}
+          className={`${styles.selectBtn} ${styles.selectEditable} ${buttonClassName ?? ''}`}
+          onMouseDown={event => {
+            if (event.target === inputRef.current || (event.target as Element).closest('button')) return
+            event.preventDefault()
+            if (document.activeElement === inputRef.current) toggle()
+            else inputRef.current?.focus()
+          }}
+        >
           {prefix && <span className={styles.selectGlyph} aria-hidden>{prefix}</span>}
           {label && <span className={styles.selectLabel}>{label}</span>}
           <input
+            ref={inputRef}
             className={styles.selectInput}
             aria-label={ariaLabel}
             value={typed ?? shown ?? value}
             placeholder={placeholder}
             onFocus={() => { if (!open) toggle() }}
+            onClick={() => { if (!open) toggle() }}
             onChange={event => setTyped(event.target.value)}
             onBlur={commitTyped}
             onKeyDown={event => {
