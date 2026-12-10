@@ -1409,8 +1409,17 @@ function putStash(kind: 'draft' | 'template', id: string, data: unknown, headers
     .catch(() => false)
 }
 
-function deleteStashItem(kind: 'draft' | 'template', id: string, headers: StashHeaders): void {
-  fetch(`/api/mail/stash?kind=${kind}&id=${encodeURIComponent(id)}`, { method: 'DELETE', headers }).catch(() => {})
+function deleteStashItem(kind: 'draft' | 'template', id: string, headers: StashHeaders): Promise<void> {
+  return fetch(`/api/mail/stash?kind=${kind}&id=${encodeURIComponent(id)}`, { method: 'DELETE', headers }).then(
+    () => {},
+    () => {},
+  )
+}
+
+function releaseOutgoingFiles(keys: Array<string | undefined>, headers: StashHeaders): void {
+  const wanted = keys.filter((key): key is string => Boolean(key))
+  if (!wanted.length) return
+  fetch('/api/mail/outgoing/release', { method: 'POST', headers, body: JSON.stringify({ keys: wanted }), keepalive: true }).catch(() => {})
 }
 
 function ChipField({
@@ -5706,11 +5715,11 @@ export default function DevMailPage() {
       })
       if (!agreed) return
     }
-    if (draftId) {
-      deleteStashItem('draft', draftId, apiHeaders())
-      setDrafts(current => current.filter(entry => entry.id !== draftId))
-    }
+    const keys = [...attachments.map(file => file.key), ...(compose.inlineParts ?? []).map(part => part.key)]
+    const removed = draftId ? deleteStashItem('draft', draftId, apiHeaders()) : Promise.resolve()
+    if (draftId) setDrafts(current => current.filter(entry => entry.id !== draftId))
     setComposeOpen(false)
+    void removed.then(() => releaseOutgoingFiles(keys, apiHeaders()))
   }
 
   const openDraft = (id: string) => {
@@ -6693,11 +6702,22 @@ export default function DevMailPage() {
       )
       const carried = batches.flat()
       if (!carried.length) return
-      const inline = carried.filter((entry): entry is InlinePart => Boolean(entry.contentId))
+      const seen = new Set<string>()
+      const once = carried.filter(entry => {
+        const identity = entry.contentId ? `cid:${entry.contentId.toLowerCase()}` : `${entry.filename}\u0000${entry.size}`
+        if (seen.has(identity)) return false
+        seen.add(identity)
+        return true
+      })
+      releaseOutgoingFiles(
+        carried.filter(entry => !once.includes(entry)).map(entry => entry.key),
+        apiHeaders(),
+      )
+      const inline = once.filter((entry): entry is InlinePart => Boolean(entry.contentId))
       if (into === 'reply') setReplyInline(inline)
       else setCompose(current => ({ ...current, inlineParts: inline }))
       setAttachments(
-        carried
+        once
           .filter(entry => !entry.contentId)
           .map(entry => ({
             filename: entry.filename,

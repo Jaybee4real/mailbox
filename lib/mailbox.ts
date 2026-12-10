@@ -3357,6 +3357,38 @@ export async function readDraftsFor(mailboxes: string[]): Promise<Array<StashIte
     }))
 }
 
+export async function readDraftData(mailboxes: string[], id: string): Promise<unknown[]> {
+  if (!mailboxes.length) return []
+  await ensureMailSchema()
+  const owners = mailboxes.map(entry => entry.toLowerCase())
+  const rows = await sqlRaw(
+    `SELECT data FROM mail_stash WHERE kind = 'draft' AND id = ? AND owner IN (${owners.map(() => '?').join(', ')})`,
+    [id, ...owners],
+  )
+  return rows.map(row => parseJson<unknown>(row.data, null))
+}
+
+const OUTGOING_HOLDERS = [
+  ['mail_stash', 'data'],
+  ['mail_scheduled', 'payload'],
+  ['mail_sent', 'attachments'],
+] as const
+
+export async function outgoingKeysInUse(keys: string[]): Promise<Set<string>> {
+  const held = new Set<string>()
+  if (!keys.length) return held
+  await ensureMailSchema()
+  const matches = keys.map(() => 'instr(holder, ?) > 0').join(' OR ')
+  for (const [table, column] of OUTGOING_HOLDERS) {
+    const rows = await sqlRaw(`SELECT holder FROM (SELECT ${column} AS holder FROM ${table}) WHERE holder IS NOT NULL AND (${matches})`, keys)
+    for (const row of rows) {
+      const text = String(row.holder)
+      for (const key of keys) if (text.includes(key)) held.add(key)
+    }
+  }
+  return held
+}
+
 export async function deleteDraftIn(mailboxes: string[], id: string): Promise<void> {
   await ensureMailSchema()
   const sql = db()
