@@ -79,7 +79,8 @@ import { startProductAnalytics } from '@/lib/monitoring.client'
 import { parseAddress, replyAllFor, replyFor } from './recipients'
 import { quoteDate, quoteSender, readerDate, senderLabel, senderName } from './mail-format'
 import { openSummary } from './open-tracking'
-import { namesShownIn, peopleLine, personLabel, personShort, type NameDisplay } from './people'
+import { namesShownIn, peopleTitle, personLabel, personShort, type NameDisplay } from './people'
+import PeopleNames from './PeopleNames'
 import TipCarousel, { type Tip } from './TipCarousel'
 import EmptyState from './EmptyState'
 import { SHORTCUT_SHEET, resolveShortcut, type Chord, type ShortcutAction } from './shortcuts'
@@ -4275,7 +4276,7 @@ export default function DevMailPage() {
     const sentToItem = (entry: SentEmail) => ({
       id: entry.id,
       kind: 'sent' as const,
-      primary: `To: ${showNames ? peopleLine(entry.to, raw => personLabel(raw, knownNames, true)) : entry.to.join(', ')}`,
+      primary: <>To: <PeopleNames people={entry.to} names={knownNames} preferNames={showNames} /></>,
       subject: entry.subject,
       snippet: '',
       addressed: 'direct' as const,
@@ -4334,7 +4335,8 @@ export default function DevMailPage() {
                 id: thread.latestId ?? thread.threadId,
                 threadId: thread.threadId as string | null,
                 kind: 'inbound' as const,
-                primary: senders.length > 1 ? `${senders.slice(0, 2).join(', ')}${senders.length > 2 ? ` +${senders.length - 2}` : ''}` : showNames && thread.senders[0] ? personLabel(thread.senders[0], knownNames, true) : (thread.senders[0] ?? ''),
+                primary: senders.length > 1 ? `${senders.slice(0, 2).join(', ')}${senders.length > 2 ? ` +${senders.length - 2}` : ''}` : <PeopleNames people={thread.senders.slice(0, 1)} names={knownNames} preferNames={showNames} />,
+                peopleTitle: senders.length > 1 ? peopleTitle(thread.senders, knownNames, showNames) : undefined,
                 subject: thread.subject,
                 snippet: cleanSnippet(thread.snippet).slice(0, 120),
                 time: formatRelative(thread.latestAt, now),
@@ -4370,7 +4372,8 @@ export default function DevMailPage() {
           id: latest.id,
           threadId: null as string | null,
           kind: 'inbound' as const,
-          primary: senders.length > 1 ? `${senders.slice(0, 2).join(', ')}${senders.length > 2 ? ` +${senders.length - 2}` : ''}` : showNames ? personLabel(latest.from, knownNames, true) : latest.from,
+          primary: senders.length > 1 ? `${senders.slice(0, 2).join(', ')}${senders.length > 2 ? ` +${senders.length - 2}` : ''}` : <PeopleNames people={[latest.from]} names={knownNames} preferNames={showNames} />,
+          peopleTitle: senders.length > 1 ? peopleTitle([...new Set(members.map(member => member.from))], knownNames, showNames) : undefined,
           subject: latest.subject,
           snippet: ownIsNewest
             ? `You: ${ownSnippet}`.slice(0, 120)
@@ -4418,7 +4421,7 @@ export default function DevMailPage() {
         .map(entry => ({
           id: entry.id,
           kind: 'draft' as const,
-          primary: (showNames ? peopleLine(entry.data.to, raw => personLabel(raw, knownNames, true)) : entry.data.to.join(', ')) || '(no recipients)',
+          primary: entry.data.to.length ? <PeopleNames people={entry.data.to} names={knownNames} preferNames={showNames} /> : '(no recipients)',
           subject: entry.data.subject || '(no subject)',
           snippet: [showMailbox && entry.mailbox ? mailboxes.find(option => option.address.toLowerCase() === entry.mailbox)?.name ?? entry.mailbox : '', draftText(entry.data).slice(0, 120)].filter(Boolean).join(' · '),
           time: formatRelative(entry.savedAt, now),
@@ -8756,10 +8759,19 @@ export default function DevMailPage() {
     )
   }
 
-  const peopleText = (people: string[]) => (showNames ? peopleLine(people, raw => personLabel(raw, knownNames, true)) : people.join(', '))
+  const recipientsLine = (recips: { to: string[]; cc: string[]; bcc: string[] }, emptyTo: string) =>
+    (['to', 'cc', 'bcc'] as const)
+      .filter(field => field === 'to' || recips[field].length)
+      .map((field, index) => (
+        <Fragment key={field}>
+          {index > 0 && '  ·  '}
+          {field}{' '}
+          {recips[field].length ? <PeopleNames people={recips[field]} names={knownNames} preferNames={showNames} /> : emptyTo}
+        </Fragment>
+      ))
   const renderThreadMessage = (item: ThreadItem, open: boolean, layout: 'list' | 'bubbles', items: ThreadItem[]) => {
     const mine = item.kind === 'sent'
-    const from = mine ? 'You' : personLabel(item.inbound.from, knownNames, showNames)
+    const from = mine ? 'You' : <PeopleNames people={[item.inbound.from]} names={knownNames} preferNames={showNames} />
     const initial = (mine ? 'N' : parseAddress(item.inbound.from)[0] ?? '?').toUpperCase()
     const when = mine ? item.sent.createdAt : item.inbound.receivedAt
     const detail = mine ? detailCache[item.sent.id] : null
@@ -8772,11 +8784,7 @@ export default function DevMailPage() {
     const recips = mine
       ? { to: item.sent.to, cc: detail?.cc ?? [], bcc: detail?.bcc ?? [] }
       : { to: item.inbound.to, cc: item.inbound.cc ?? [], bcc: item.inbound.bcc ?? [] }
-    const recipsLine = [
-      `to ${peopleText(recips.to) || 'you'}`,
-      recips.cc.length ? `cc ${peopleText(recips.cc)}` : '',
-      recips.bcc.length ? `bcc ${peopleText(recips.bcc)}` : '',
-    ].filter(Boolean).join('  ·  ')
+    const recipsLine = recipientsLine(recips, 'you')
     const detailsOpen = msgDetails.has(item.id)
     const toggleMsgDetails = () =>
       setMsgDetails(current => {
@@ -8987,14 +8995,10 @@ export default function DevMailPage() {
             <div className={styles.readerMeta}>
               <div className={styles.avatar}>{(parseAddress(headline.from)[0] ?? '?').toUpperCase()}</div>
               <div className={styles.readerMetaText}>
-                <Ticker className={`${styles.readerFrom} ${styles.tickerBlock}`} enabled={tickerOn('readerFrom')}>{headline.from}</Ticker>
+                <Ticker className={`${styles.readerFrom} ${styles.tickerBlock}`} enabled={tickerOn('readerFrom')}><PeopleNames people={[headline.from]} names={knownNames} preferNames={showNames} /></Ticker>
                 <span className={`${styles.threadMsgRecips} ${styles.recipsToggle}`} onClick={() => setShowFullHeaders(open => !open)}>
                   <Ticker className={styles.threadMsgRecipsText} enabled={tickerOn('readerTo')}>
-                    {[
-                      `to ${peopleText(headline.to) || 'you'}`,
-                      headline.cc.length ? `cc ${peopleText(headline.cc)}` : '',
-                      headline.bcc.length ? `bcc ${peopleText(headline.bcc)}` : '',
-                    ].filter(Boolean).join('  ·  ')}
+                    {recipientsLine(headline, 'you')}
                   </Ticker>
                   <button
                     className={styles.threadMsgDetails}
@@ -9537,14 +9541,10 @@ export default function DevMailPage() {
             <div className={styles.readerMeta}>
               <div className={styles.avatar}>N</div>
               <div className={styles.readerMetaText}>
-                <Ticker className={`${styles.readerFrom} ${styles.tickerBlock}`} enabled={tickerOn('readerFrom')}>{selectedDetail?.from ?? selectedSent.from}</Ticker>
+                <Ticker className={`${styles.readerFrom} ${styles.tickerBlock}`} enabled={tickerOn('readerFrom')}><PeopleNames people={[selectedDetail?.from ?? selectedSent.from]} names={knownNames} preferNames={showNames} /></Ticker>
                 <span className={`${styles.threadMsgRecips} ${styles.recipsToggle}`} onClick={() => setShowFullHeaders(open => !open)}>
                   <Ticker className={styles.threadMsgRecipsText} enabled={tickerOn('readerTo')}>
-                    {[
-                      `to ${peopleText(selectedSent.to)}`,
-                      (selectedDetail?.cc ?? []).length ? `cc ${peopleText(selectedDetail?.cc ?? [])}` : '',
-                      (selectedDetail?.bcc ?? []).length ? `bcc ${peopleText(selectedDetail?.bcc ?? [])}` : '',
-                    ].filter(Boolean).join('  ·  ')}
+                    {recipientsLine({ to: selectedSent.to, cc: selectedDetail?.cc ?? [], bcc: selectedDetail?.bcc ?? [] }, '')}
                   </Ticker>
                   <button
                     className={styles.threadMsgDetails}
@@ -11249,7 +11249,7 @@ export default function DevMailPage() {
                 </span>
                 <span className={styles.itemBody}>
                   <span className={styles.itemTop}>
-                    <Ticker className={styles.itemFrom} enabled={tickerOn('listFrom')}>{item.primary}</Ticker>
+                    <Ticker className={styles.itemFrom} title={'peopleTitle' in item ? item.peopleTitle : undefined} enabled={tickerOn('listFrom')}>{item.primary}</Ticker>
                     {item.threadCount > 1 && <span className={styles.threadBadge}>{item.threadCount}</span>}
                     {'opened' in item && item.opened && (
                       <span className={styles.itemOpened} title="Opened" aria-label="Opened">

@@ -9739,3 +9739,8 @@ button.threadPendingChip {
 @media (prefers-reduced-motion: reduce) {
   .fastTip { animation: none; }
 }
+
+.nameAddress {
+  font-weight: 400;
+  color: var(--nc-fg-3);
+}

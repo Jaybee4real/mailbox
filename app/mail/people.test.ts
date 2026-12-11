@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { openSummary } from './open-tracking.ts'
-import { namesShownIn, personLabel, personShort } from './people.ts'
+import { namesShownIn, peopleTitle, personLabel, personParts, personShort } from './people.ts'
 
 const names = new Map([['ada@example.com', 'Ada Obi']])
 const time = (iso: string) => iso.slice(0, 10)
@@ -48,4 +48,16 @@ test('a folder follows the general choice unless it has its own', () => {
   assert.equal(namesShownIn({ everywhere: true }, 'sent'), true)
   assert.equal(namesShownIn({ everywhere: true, folders: { sent: false } }, 'sent'), false)
   assert.equal(namesShownIn({ everywhere: false, folders: { inbox: true } }, 'inbox'), true)
+})
+
+test('a known name comes with its address, an unknown one is the address alone', () => {
+  assert.deepEqual(personParts('marketing@seamlesshr.com', new Map([['marketing@seamlesshr.com', 'Sandra']]), true), { name: 'Sandra', address: 'marketing@seamlesshr.com' })
+  assert.deepEqual(personParts('tom@example.com', names, true), { name: null, address: 'tom@example.com' })
+  assert.deepEqual(personParts('Ada Obi <ada@example.com>', names, false), { name: null, address: 'ada@example.com' })
+  assert.deepEqual(personParts('"ada@example.com" <ada@example.com>', names, true), { name: null, address: 'ada@example.com' }, 'a name that is the address is not repeated')
+})
+
+test('the hover list names everyone on a conversation with their address', () => {
+  assert.equal(peopleTitle(['ada@example.com', 'tom@example.com'], names, true), 'Ada Obi (ada@example.com), tom@example.com')
+  assert.equal(peopleTitle(['ada@example.com'], names, false), 'ada@example.com')
 })
