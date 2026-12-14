@@ -1739,6 +1739,7 @@ export default function DevMailPage() {
   const [inboxTotal, setInboxTotal] = useState(0)
   const [loadingMore, setLoadingMore] = useState(false)
   const [inboxCursor, setInboxCursor] = useState<string | null>(null)
+  const [sentCursor, setSentCursor] = useState<string | null>(null)
   const inboxFetch = useRef<string | null>(null)
   type FolderTally = { inbox: number; unread: number; starred: number; archived: number; trashed: number; spam: number; snoozed: number }
   const [serverCounts, setServerCounts] = useState<(FolderTally & { conversations: FolderTally | null; filtered?: { total: number; unread: number } }) | null>(null)
@@ -2280,6 +2281,7 @@ export default function DevMailPage() {
   const threadsFetch = useRef<string | null>(null)
   const threadsConfirmed = useRef(new Set<string>())
   const THREAD_PAGE = 500
+  const SENT_PAGE = 100
   // The key carries the mailbox as well as the folder: switching tabs has to refetch, and
   // the guard would otherwise treat the other mailbox's list as already loaded.
   const threadShow: ListShow = folder === 'sent' || folder === 'scheduled' || folder === 'drafts' ? 'all' : listShow
@@ -2774,13 +2776,47 @@ export default function DevMailPage() {
     }))
   }
 
+  const sentPageUrl = useCallback((before: string | null) => {
+    const params = new URLSearchParams(mailboxQuery.replace(/^\?/, ''))
+    params.set('limit', String(SENT_PAGE))
+    if (before) params.set('before', before)
+    return `/api/mail/emails?${params.toString()}`
+  }, [mailboxQuery])
+
   const loadSent = useCallback(async () => {
     try {
-      const response = await fetch(`/api/mail/emails${mailboxQuery}`, { headers: apiHeaders() })
+      const response = await fetch(sentPageUrl(null), { headers: apiHeaders() })
       const data = await response.json()
-      if (data.ok) setSentEmails(decorateSent(data))
+      if (!data.ok) return
+      const fresh = decorateSent(data)
+      const freshIds = new Set(fresh.map(entry => entry.id))
+      const oldestFresh = fresh[fresh.length - 1]?.createdAt ?? ''
+      setSentEmails(list => [...fresh, ...(data.nextCursor ? list.filter(entry => !freshIds.has(entry.id) && entry.createdAt < oldestFresh) : [])])
+      setSentCursor(cursor => (cursor && cursor < (data.nextCursor ?? '') ? cursor : data.nextCursor ?? null))
     } catch {}
-  }, [apiHeaders, mailboxQuery])
+  }, [apiHeaders, sentPageUrl])
+
+  const sentPageInFlight = useRef(false)
+  const loadMoreSent = useCallback(async () => {
+    if (!sentCursor || sentPageInFlight.current) return
+    sentPageInFlight.current = true
+    setLoadingMore(true)
+    try {
+      const response = await fetch(sentPageUrl(sentCursor), { headers: apiHeaders() })
+      const data = await response.json().catch(() => null)
+      if (!data?.ok) return
+      const older = decorateSent(data)
+      setSentEmails(list => {
+        const seen = new Set(list.map(entry => entry.id))
+        return [...list, ...older.filter(entry => !seen.has(entry.id))]
+      })
+      setSentCursor(data.nextCursor ?? null)
+    } catch {
+    } finally {
+      sentPageInFlight.current = false
+      setLoadingMore(false)
+    }
+  }, [sentCursor, sentPageUrl, apiHeaders])
 
   const loadQueued = useCallback(async () => {
     try {
@@ -3134,9 +3170,12 @@ export default function DevMailPage() {
   // reaches the current loader through a ref.
   const usingThreads = threads.length > 0 && !search.trim()
   const pagedFolder = folder !== 'sent' && folder !== 'scheduled' && folder !== 'drafts'
-  const moreCursor = pagedFolder ? (usingThreads ? threadsCursor : inboxCursor) : null
+  const sentPaged = folder === 'sent' && !search.trim()
+  const moreCursor = sentPaged ? sentCursor : pagedFolder ? (usingThreads ? threadsCursor : inboxCursor) : null
   const loadMoreRef = useRef(loadMoreInbox)
-  useEffect(() => { loadMoreRef.current = usingThreads ? loadMoreThreads : loadMoreInbox }, [usingThreads, loadMoreThreads, loadMoreInbox])
+  useEffect(() => {
+    loadMoreRef.current = sentPaged ? loadMoreSent : usingThreads ? loadMoreThreads : loadMoreInbox
+  }, [sentPaged, usingThreads, loadMoreSent, loadMoreThreads, loadMoreInbox])
 
   // The list is its own scroll container, so this watches that element rather than the
   // viewport: it fires a screen early, and unlike an intersection observer it does not
@@ -3724,6 +3763,7 @@ export default function DevMailPage() {
     setSelectedBulk(new Set())
     setInboxEmails([])
     setSentEmails([])
+    setSentCursor(null)
     setThreadsResolvedKey(null)
     refreshAll()
     // eslint-disable-next-line react-hooks/exhaustive-deps

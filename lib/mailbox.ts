@@ -2642,6 +2642,7 @@ export async function readSentArchive(options: {
   sharedAddress?: string | null
   query?: ParsedQuery | null
   limit?: number
+  before?: string | null
   includeAuto?: boolean
 } = {}): Promise<SentMessage[]> {
   await ensureMailSchema()
@@ -2654,6 +2655,10 @@ export async function readSentArchive(options: {
   if (owner && owner !== options.sharedAddress?.toLowerCase()) {
     where.push(`(lower(m.owner) = ? OR ((m.owner IS NULL OR m.owner = '') AND lower(s.from_addr) LIKE ? ESCAPE '\\'))`)
     args.push(owner, likeLiteral(owner))
+  }
+  if (options.before) {
+    where.push('s.created_at < ?')
+    args.push(options.before)
   }
   if (options.query && !options.query.isEmpty) {
     const prefilter = sentSearchPrefilter(options.query)

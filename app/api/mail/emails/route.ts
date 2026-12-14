@@ -45,11 +45,14 @@ export async function GET(req: Request) {
   // a provider switch, and every send is written here at send time.
   // Meta is looked up only for the archive rows being returned, so fetch those first.
   const ownerScope = scopeFor(account, new URL(req.url).searchParams.get('mailbox'))
+  const pageLimit = Math.min(Math.max(Number(new URL(req.url).searchParams.get('limit')) || 0, 0), 500)
+  const before = new URL(req.url).searchParams.get('before')
   const archive = await readSentArchive({
     ownerAddress: ownerScope,
     sharedAddress: SHARED_ADDRESS,
     query,
-    limit: query ? SEARCH_LIMIT : 500,
+    limit: query ? SEARCH_LIMIT : pageLimit || 500,
+    before: query ? null : before,
     // Automated sends are shown rather than hidden, tagged so the list can say so.
     includeAuto: true,
   }).catch(() => [])
@@ -135,7 +138,11 @@ export async function GET(req: Request) {
     conversationCount: conversations.get(email.id)?.count ?? 1,
   }))
   const truncated = Boolean(query) && archive.length >= SEARCH_LIMIT
-  return NextResponse.json({ ok: true, emails: grouped, flags, opens, origins, searched: Boolean(query), truncated })
+  if (!pageLimit || query) return NextResponse.json({ ok: true, emails: grouped, flags, opens, origins, searched: Boolean(query), truncated })
+  const pageIds = new Set(archive.map(item => item.id))
+  const onPage = <T,>(record: Record<string, T>) => Object.fromEntries(Object.entries(record).filter(([id]) => pageIds.has(id)))
+  const nextCursor = archive.length === pageLimit ? archive[archive.length - 1].createdAt : null
+  return NextResponse.json({ ok: true, emails: grouped, flags: onPage(flags), opens: onPage(opens), origins, searched: false, truncated, nextCursor })
 }
 
 export async function PATCH(req: Request) {
