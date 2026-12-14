@@ -1103,12 +1103,13 @@ async function parentThread(row: { id: string; owner: string; subject: string },
   const { wanted, answeredSends } = await followSentReplies(refs)
   const parents = await tagged(sql, `
     SELECT thread_id, subject, received_at FROM mail_inbox
-    WHERE lower(owner) = ? AND thread_id IS NOT NULL AND id != ? AND thread_id != ?
-      AND (json_extract(thread_meta, '$."message-id"') IN (SELECT '<' || value || '>' FROM json_each(?))
-        OR id IN (SELECT value FROM json_each(?))
-        OR ${REPLY_LOCAL_PART} IN (SELECT value FROM json_each(?)))
+    WHERE rowid IN (
+        SELECT rowid FROM mail_inbox WHERE json_extract(thread_meta, '$."message-id"') IN (SELECT '<' || value || '>' FROM json_each(?))
+        UNION SELECT rowid FROM mail_inbox WHERE id IN (SELECT value FROM json_each(?))
+        UNION SELECT rowid FROM mail_inbox WHERE ${REPLY_LOCAL_PART} IN (SELECT value FROM json_each(?)))
+      AND +lower(owner) = ? AND thread_id IS NOT NULL AND id != ? AND thread_id != ?
     ORDER BY received_at ${outside ? 'ASC' : 'DESC'} LIMIT 20`,
-    [row.owner.toLowerCase(), row.id, outside ?? '', JSON.stringify(wanted), JSON.stringify(wanted), JSON.stringify(answeredSends)])
+    [JSON.stringify(wanted), JSON.stringify(wanted), JSON.stringify(answeredSends), row.owner.toLowerCase(), row.id, outside ?? ''])
   const parent = parents.find(entry => subjectKey(String(entry.subject ?? '')) === key)
   return parent ? String(parent.thread_id) : null
 }
@@ -1472,7 +1473,7 @@ export async function countQuietUnreadMessages(ownerRaw: string | null, filters:
   const scope = ownerRaw === null ? '' : 'AND lower(m.owner) = ?'
   const rows = await tagged(db(), `
     SELECT COUNT(*) AS n
-    FROM mail_inbox m JOIN mail_threads t ON t.thread_id = m.thread_id AND t.owner = lower(m.owner)
+    FROM mail_inbox m INDEXED BY mail_inbox_tally_idx JOIN mail_threads t ON t.thread_id = m.thread_id AND t.owner = lower(m.owner)
     WHERE m.read = 0 AND m.archived = 0 AND m.trashed = 0 AND m.spam = 0
       AND (m.snoozed_until IS NULL OR m.snoozed_until <= ?) ${scope} AND ${quietSql.sql}`,
     [nowIso, ...(ownerRaw === null ? [] : [ownerRaw.toLowerCase()]), ...quietSql.args])
