@@ -34,8 +34,18 @@ function toParam(value: unknown): InValue {
   return String(value)
 }
 
+const SLOW_QUERY_MS = 300
+
+function reportSlow(sql: string, startedAt: number) {
+  const elapsed = performance.now() - startedAt
+  if (elapsed < SLOW_QUERY_MS) return
+  console.warn(`[mail] slow query ${Math.round(elapsed)}ms ${sql.replace(/\s+/g, ' ').trim().slice(0, 200)}`)
+}
+
 export async function tursoQuery(sql: string, params: unknown[] = []): Promise<Record<string, unknown>[]> {
+  const startedAt = performance.now()
   const result = await client().execute({ sql, args: params.map(toParam) })
+  reportSlow(sql, startedAt)
   return result.rows as unknown as Record<string, unknown>[]
 }
 
@@ -49,5 +59,7 @@ export function turso(): SqlTag {
  * half-applied schema was possible; libSQL gives us the real thing.
  */
 export async function tursoBatch(statements: string[]): Promise<void> {
+  const startedAt = performance.now()
   await client().batch(statements.map(sql => ({ sql, args: [] })), 'write')
+  reportSlow(`batch of ${statements.length}: ${statements[0] ?? ''}`, startedAt)
 }

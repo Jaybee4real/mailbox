@@ -505,6 +505,18 @@ export function ensureMailSchema(): Promise<void> {
       await sqlRaw('CREATE INDEX IF NOT EXISTS mail_inbox_snoozed_idx ON mail_inbox (lower(owner), snoozed_until, received_at DESC, id DESC)').catch(() => {})
       await sqlRaw('CREATE INDEX IF NOT EXISTS mail_threads_snoozed_idx ON mail_threads (owner, snoozed_until, latest_at DESC)').catch(() => {})
 
+      // Without the bare owner column SQLite won't treat lower(owner) as covered and reads the
+      // full row, body and all, for every message these counts and lists touch.
+      for (const statement of [
+        'CREATE INDEX IF NOT EXISTS mail_inbox_tally_idx ON mail_inbox (lower(owner), archived, trashed, spam, read, starred, snoozed_until, thread_id, owner)',
+        'CREATE INDEX IF NOT EXISTS mail_inbox_thread_state_idx ON mail_inbox (thread_id, lower(owner), read, archived, trashed, spam, from_addr, owner)',
+        `CREATE INDEX IF NOT EXISTS mail_inbox_reply_local_thread_idx ON mail_inbox (${REPLY_LOCAL_PART}, lower(owner), thread_id, owner, thread_meta)`,
+        'CREATE INDEX IF NOT EXISTS mail_sent_list_full_idx ON mail_sent (created_at DESC, id, from_addr, to_addrs, cc, bcc, reply_to, subject, last_event, provider_id, attachments)',
+        'CREATE INDEX IF NOT EXISTS mail_threads_state_idx ON mail_threads (owner, latest_at DESC, thread_id DESC, inbox_count, unread_count, starred_count, archived_count, trashed_count, spam_count, snoozed_until)',
+      ]) {
+        await sqlRaw(statement).catch(() => {})
+      }
+
       // Seed the mailboxes this deployment serves — metadata only, never clobber an
       // existing password_hash.
       const sql = db()
