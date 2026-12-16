@@ -517,6 +517,9 @@ export function ensureMailSchema(): Promise<void> {
         await sqlRaw(statement).catch(() => {})
       }
 
+      const sentSearchBuilt = await sqlRaw("SELECT 1 FROM sqlite_master WHERE name = 'mail_sent_fts'")
+      if (!sentSearchBuilt.length) await dbBatch([...SENT_SEARCH_SCHEMA, "INSERT INTO mail_sent_fts(mail_sent_fts) VALUES ('rebuild')"])
+
       // Seed the mailboxes this deployment serves — metadata only, never clobber an
       // existing password_hash.
       const sql = db()
@@ -2575,6 +2578,28 @@ const SENT_SEARCH_COLUMNS: Record<string, string> = {
   body: "substr(coalesce(s.body_text, ''), 1, 4000)",
 }
 
+const SENT_SEARCH_SCHEMA = [
+  `CREATE VIRTUAL TABLE IF NOT EXISTS mail_sent_fts USING fts5(
+    body_text, content='mail_sent', content_rowid='rowid', tokenize='porter unicode61'
+  )`,
+  `CREATE TRIGGER IF NOT EXISTS mail_sent_fts_ai AFTER INSERT ON mail_sent BEGIN
+    INSERT INTO mail_sent_fts(rowid, body_text) VALUES (new.rowid, new.body_text);
+  END`,
+  `CREATE TRIGGER IF NOT EXISTS mail_sent_fts_ad AFTER DELETE ON mail_sent BEGIN
+    INSERT INTO mail_sent_fts(mail_sent_fts, rowid, body_text) VALUES ('delete', old.rowid, old.body_text);
+  END`,
+  `CREATE TRIGGER IF NOT EXISTS mail_sent_fts_au AFTER UPDATE ON mail_sent
+   WHEN old.body_text IS NOT new.body_text
+   BEGIN
+    INSERT INTO mail_sent_fts(mail_sent_fts, rowid, body_text) VALUES ('delete', old.rowid, old.body_text);
+    INSERT INTO mail_sent_fts(rowid, body_text) VALUES (new.rowid, new.body_text);
+  END`,
+]
+
+const SENT_BODY_MATCH = 's.rowid IN (SELECT rowid FROM mail_sent_fts WHERE mail_sent_fts MATCH ?)'
+
+const wordPrefix = (value: string) => `"${value.replace(/"/g, '""')}"*`
+
 /** A LIKE pattern for a literal term: its own wildcards are made literal too. */
 function likeLiteral(value: string): string {
   return `%${value.replace(/[\\%_]/g, char => `\\${char}`)}%`
@@ -2590,6 +2615,11 @@ function sentSearchPrefilter(query: ParsedQuery): { clauses: string[]; args: unk
     for (const term of group) {
       // SQLite's lower() folds ASCII only; leave such terms to the exact matcher.
       if (/[^\x00-\x7f]/.test(term.value)) { expressible = false; break }
+      if (term.field === 'body' && !term.negated) {
+        ors.push(SENT_BODY_MATCH)
+        groupArgs.push(wordPrefix(term.value))
+        continue
+      }
       const column = term.field ? SENT_SEARCH_COLUMNS[term.field] : null
       if (column) {
         ors.push(`lower(coalesce(${column}, '')) ${term.negated ? 'NOT LIKE' : 'LIKE'} ? ESCAPE '\\'`)
@@ -2598,9 +2628,9 @@ function sentSearchPrefilter(query: ParsedQuery): { clauses: string[]; args: unk
       }
       if (!term.field) {
         if (term.negated) { expressible = false; break }
-        const columns = ['s.to_addrs', 's.cc', 's.from_addr', 's.subject', "substr(coalesce(s.body_text, ''), 1, 4000)"]
-        ors.push(`(${columns.map(col => `lower(coalesce(${col}, '')) LIKE ? ESCAPE '\\'`).join(' OR ')})`)
-        groupArgs.push(...columns.map(() => likeLiteral(term.value)))
+        const columns = ['s.to_addrs', 's.cc', 's.from_addr', 's.subject']
+        ors.push(`(${columns.map(col => `lower(coalesce(${col}, '')) LIKE ? ESCAPE '\\'`).join(' OR ')} OR ${SENT_BODY_MATCH})`)
+        groupArgs.push(...columns.map(() => likeLiteral(term.value)), wordPrefix(term.value))
         continue
       }
       if (term.field === 'before' || term.field === 'after') {
