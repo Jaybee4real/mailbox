@@ -90,3 +90,13 @@ test('fresh sends with the same subject from the same address share one conversa
   assert.notEqual(groups.get('claims')?.key, key, 'another sending address stays apart')
   assert.notEqual(groups.get('january')?.key, key, 'more than 7 days later stays apart')
 })
+
+test('a sent reply counts the received mail of the conversation it answers', async () => {
+  const mailbox = await import('./mailbox.ts')
+  await receive('lag-1', 'ops@lagoon.example', 'MARINE COVER', '2026-12-01T09:00:00.000Z', { 'message-id': '<lag-1@lagoon.example>' })
+  await receive('lag-2', 'ops@lagoon.example', 'MARINE COVER', '2026-12-01T10:00:00.000Z', { 'message-id': '<lag-2@lagoon.example>', 'in-reply-to': '<lag-1@lagoon.example>' })
+  const groups = await mailbox.sentConversations([
+    { id: 'lag-reply', providerId: null, inReplyTo: 'lag-2@lagoon.example', joinedTo: null, owner, from: owner, subject: 'MARINE COVER', createdAt: '2026-12-01T11:00:00.000Z' },
+  ])
+  assert.equal(groups.get('lag-reply')?.count, 3)
+})

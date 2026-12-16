@@ -494,7 +494,6 @@ export function ensureMailSchema(): Promise<void> {
       await sqlRaw('ALTER TABLE mail_sent ADD COLUMN provider_id TEXT').catch(() => {})
       await sqlRaw('ALTER TABLE mail_sent_meta ADD COLUMN joined_to TEXT').catch(() => {})
       await sqlRaw('CREATE INDEX IF NOT EXISTS mail_sent_provider_idx ON mail_sent (provider_id)').catch(() => {})
-      await sqlRaw("UPDATE mail_sent SET provider_id = id WHERE provider_id IS NULL AND provider = 'ses'").catch(() => {})
 
       // Snooze. An ISO timestamp in the future means "not now": the message is out of the
       // inbox until then and comes back on its own, because every folder decides from this
@@ -2814,8 +2813,8 @@ export async function sentConversations(
   for (const pairs of chunk([...threads.entries()], 300)) {
     const counted = await tagged(sql,
       `SELECT owner, thread_id, count - trashed_count - spam_count AS n FROM mail_threads
-       WHERE (owner || char(0) || thread_id) IN (SELECT value FROM json_each(?))`,
-      [JSON.stringify(pairs.map(([, thread]) => `${thread.owner}\u0000${thread.threadId}`))])
+       WHERE (owner, thread_id) IN (SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?))`,
+      [JSON.stringify(pairs.map(([, thread]) => [thread.owner, thread.threadId]))])
     for (const row of counted) {
       const root = find(threadNode(row.owner, row.thread_id))
       received.set(root, (received.get(root) ?? 0) + Math.max(0, Number(row.n ?? 0)))
