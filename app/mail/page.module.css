@@ -5337,15 +5337,19 @@ button.threadPendingChip {
   padding: 24px;
 }
 .settingsLayout {
+  flex: 1 1 auto;
+  min-height: 0;
   display: grid;
   grid-template-columns: 208px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   gap: 18px;
-  align-items: start;
 }
 .settingsNav {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-height: 0;
+  overflow-y: auto;
   padding-right: 14px;
   border-right: 1px solid var(--nc-line-1);
 }
@@ -5386,6 +5390,10 @@ button.threadPendingChip {
   flex-direction: column;
   gap: 18px;
   min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 2px 6px 2px 2px;
 }
 .settingsNote {
   margin: 0;
@@ -5397,10 +5405,12 @@ button.threadPendingChip {
 @media (max-width: 720px) {
   .settingsLayout {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
   }
   .settingsNav {
     flex-direction: row;
     overflow-x: auto;
+    overflow-y: hidden;
     padding: 0 0 10px;
     border-right: none;
     border-bottom: 1px solid var(--nc-line-1);
