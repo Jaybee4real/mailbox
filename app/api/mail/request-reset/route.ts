@@ -48,7 +48,7 @@ export async function POST(req: Request) {
   const limited = rateLimit(`${clientKey(req, 'request-reset')}:${seatKey}`, 5, HOUR_MS)
   if (limited) return limited
 
-  const native = { scope: 'request-reset', email: seatKey, perIp: 5, perAddress: 5, windowMs: HOUR_MS }
+  const native = { scope: 'request-reset', email: seatKey, perIp: 5, perAddress: 5, unattested: 20, windowMs: HOUR_MS }
   const human = (await humanCheck(req, body.turnstile, native)) ?? chargeNative(req, native)
   if (human) return human
 

@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { appCheckMode, appCheckVerified } from './app-check'
 import { clientIp } from './client-context'
 import { clearRateLimit, clientKey, peekRateLimit, rateLimit } from './rate-limit'
 
@@ -13,7 +14,7 @@ export function nativeClient(req: Request): boolean {
   return req.headers.get('x-mail-client') === NATIVE_CLIENT && !req.headers.has('origin') && !req.headers.has('sec-fetch-mode')
 }
 
-export type NativeBudget = { scope: string; email: string; perIp: number; perAddress: number; windowMs: number }
+export type NativeBudget = { scope: string; email: string; perIp: number; perAddress: number; unattested: number; windowMs: number }
 
 const nativeAddressKey = (native: NativeBudget) => `${native.scope}-native-address:${native.email}`
 
@@ -30,6 +31,17 @@ export function chargeNative(req: Request, native: NativeBudget): NextResponse |
 
 export function clearNativeAddress(native: NativeBudget): void {
   clearRateLimit(nativeAddressKey(native))
+}
+
+// Old app builds send no App Check token, so until APP_CHECK_MODE=require they share one
+// budget per route across every IP: a rotating-IP flood spends that, not the per-IP ones.
+async function unattestedNative(req: Request, native: NativeBudget): Promise<NextResponse | null> {
+  const mode = appCheckMode()
+  if (mode === 'off' || (await appCheckVerified(req))) return null
+  if (mode === 'require') {
+    return NextResponse.json({ ok: false, code: 'app_update_required', error: 'Update the Vela app to sign in.' }, { status: 403 })
+  }
+  return rateLimit(`${native.scope}-native-unattested`, native.unattested, native.windowMs)
 }
 
 async function verified(token: string, ip: string | null): Promise<boolean> {
@@ -52,6 +64,8 @@ async function verified(token: string, ip: string | null): Promise<boolean> {
 export async function humanCheck(req: Request, token: unknown, native: NativeBudget): Promise<NextResponse | null> {
   if (!process.env.TURNSTILE_SECRET_KEY) return null
   if (nativeClient(req)) {
+    const unattested = await unattestedNative(req, native)
+    if (unattested) return unattested
     for (const [key, limit] of nativeKeys(req, native)) {
       const limited = peekRateLimit(key, limit)
       if (limited) return limited

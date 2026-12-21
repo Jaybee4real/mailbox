@@ -17,6 +17,7 @@ export const dynamic = 'force-dynamic'
 /** Ten attempts per address per fifteen minutes: generous for a typo, useless for a list. */
 const MAX_ATTEMPTS = 10
 const NATIVE_PER_IP = 20
+const NATIVE_UNATTESTED = 60
 const MAX_EMAIL_LENGTH = 254
 const MAX_PASSWORD_LENGTH = 1024
 const WINDOW_MS = 15 * 60 * 1000
@@ -47,7 +48,7 @@ export async function POST(req: Request) {
   const limited = rateLimit(key, MAX_ATTEMPTS, WINDOW_MS)
   if (limited) return limited
 
-  const native = { scope: 'login', email: seatKey, perIp: NATIVE_PER_IP, perAddress: MAX_ATTEMPTS, windowMs: WINDOW_MS }
+  const native = { scope: 'login', email: seatKey, perIp: NATIVE_PER_IP, perAddress: MAX_ATTEMPTS, unattested: NATIVE_UNATTESTED, windowMs: WINDOW_MS }
   const human = await humanCheck(req, turnstile, native)
   if (human) {
     if (seat && human.status === 403) void recordSignin(seat.email, { ...requestContext(req), method: 'password', outcome: 'human-check-failed' }).catch(() => {})
