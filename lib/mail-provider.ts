@@ -1,4 +1,4 @@
-import { BlockedRecipientsError, blockedAmong } from './blocked'
+import { BlockedRecipientsError, bareAddress, blockedAmong } from './blocked'
 import { sesLocalPart } from './threads'
 import { readRateLimit, velaApiBase, velaApiKey, velaConfigProblem, type RequesterContext, type RequestPurpose } from './vela'
 
@@ -22,6 +22,8 @@ export type SendPayload = {
   /** Set on copies that are themselves relays of mail we already hold. */
   skipArchive?: boolean
   context?: SendContext
+  /** Blocked recipients the sender chose to mail anyway, for this message only. */
+  sendAnyway?: string[]
 }
 
 export type SendResult = { id: string | null; providerId?: string | null; throttled?: boolean; retryAfter?: number }
@@ -53,6 +55,7 @@ export function velaSendBody(payload: SendPayload): Record<string, unknown> {
           })),
         }
       : {}),
+    ...(payload.sendAnyway?.length ? { override_suppression: payload.sendAnyway } : {}),
     ...(payload.context ? { context: compactContext(payload.context) } : {}),
   }
 }
@@ -95,7 +98,8 @@ function withArchive(payload: SendPayload): SendPayload {
 }
 
 export async function sendMail(raw: SendPayload): Promise<SendResult> {
-  const blocked = await blockedAmong([...raw.to, ...(raw.cc ?? []), ...(raw.bcc ?? [])])
+  const sendAnyway = new Set(raw.sendAnyway?.map(bareAddress))
+  const blocked = (await blockedAmong([...raw.to, ...(raw.cc ?? []), ...(raw.bcc ?? [])])).filter(entry => !sendAnyway.has(entry.address))
   if (blocked.length) throw new BlockedRecipientsError(blocked)
   return sendViaVela(withArchive(raw))
 }

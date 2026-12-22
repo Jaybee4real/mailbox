@@ -428,6 +428,8 @@ type ComposeData = {
   inlineParts?: InlinePart[]
   inReplyTo?: string
   intent?: ComposeIntent
+  /** Blocked recipients the writer chose to send this message to anyway. */
+  sendAnyway?: string[]
 }
 
 type ComposeIntent = { kind: 'reply' | 'forward'; to?: string }
@@ -504,6 +506,7 @@ function normaliseDraft(raw: unknown): Draft['data'] {
     to: list(stored.to),
     cc: list(stored.cc),
     bcc: list(stored.bcc),
+    sendAnyway: list(stored.sendAnyway),
     subject: typeof stored.subject === 'string' ? stored.subject : '',
     htmlSource: typeof stored.htmlSource === 'string' ? stored.htmlSource : '',
     campaign: { ...EMPTY_CAMPAIGN, ...(stored.campaign ?? {}) },
@@ -1567,19 +1570,51 @@ function ChipField({
   )
 }
 
-function BlockedNote({ recipients, blocked, onRemove }: { recipients: string[]; blocked: Map<string, BlockedEntry>; onRemove: (address: string) => void }) {
+const withoutChosen = (blocked: Map<string, BlockedEntry>, sendAnyway: string[] = []) =>
+  sendAnyway.length ? new Map([...blocked].filter(([address]) => !sendAnyway.includes(address))) : blocked
+
+const toggleAddress = (list: string[] = [], address: string) =>
+  list.includes(address) ? list.filter(entry => entry !== address) : [...list, address]
+
+const blockedHeadline = (refused: number, total: number) => {
+  if (refused === 1) return 'This email will not be sent: a recipient is blocked'
+  if (refused) return `This email will not be sent: ${refused} recipients are blocked`
+  return total === 1 ? 'This email will be sent to a blocked address. It may bounce again.' : `This email will be sent to ${total} blocked addresses. It may bounce again.`
+}
+
+function BlockedNote({
+  recipients,
+  blocked,
+  sendAnyway = [],
+  isAdmin,
+  onRemove,
+  onToggleSendAnyway,
+}: {
+  recipients: string[]
+  blocked: Map<string, BlockedEntry>
+  sendAnyway?: string[]
+  isAdmin: boolean
+  onRemove: (address: string) => void
+  onToggleSendAnyway: (address: string) => void
+}) {
   const hits = [...new Set(recipients.map(chip => parseAddress(chip).toLowerCase()))]
     .map(address => blocked.get(address))
     .filter((entry): entry is BlockedEntry => Boolean(entry))
   if (!hits.length) return null
+  const refused = hits.filter(entry => !sendAnyway.includes(entry.address)).length
   return (
-    <div className={styles.blockedNote} role="alert">
+    <div className={`${styles.blockedNote} ${refused ? '' : styles.blockedNoteChosen}`} role="alert">
       <span className={styles.blockedNoteIcon}>{ICONS.warn}</span>
       <div className={styles.blockedNoteBody}>
-        <strong>{hits.length === 1 ? 'This email will not be sent: a recipient is blocked' : `This email will not be sent: ${hits.length} recipients are blocked`}</strong>
+        <strong>{blockedHeadline(refused, hits.length)}</strong>
         {hits.map(entry => (
           <span key={entry.address} className={styles.blockedNoteRow}>
             <span className={styles.blockedNoteText}>{entry.address} · {blockedReason(entry)}</span>
+            {(entry.reason !== 'manual' || isAdmin) && (
+              <button type="button" onClick={() => onToggleSendAnyway(entry.address)}>
+                {sendAnyway.includes(entry.address) ? 'Don’t send' : 'Send anyway'}
+              </button>
+            )}
             <button type="button" onClick={() => onRemove(entry.address)}>Remove</button>
           </span>
         ))}
@@ -2111,6 +2146,11 @@ export default function DevMailPage() {
   const [replyCc, setReplyCc] = useState<string[]>([])
   const [replyInline, setReplyInline] = useState<InlinePart[]>([])
   const [replyBcc, setReplyBcc] = useState<string[]>([])
+  const [replySendAnyway, setReplySendAnyway] = useState<string[]>([])
+  const toggleReplySendAnyway = (address: string) => {
+    setReplyError('')
+    setReplySendAnyway(list => toggleAddress(list, address))
+  }
   // Once the recipients have been touched they are the writer's, including when emptied.
   const [replyRecipsEdited, setReplyRecipsEdited] = useState(false)
   const [replyBar, setReplyBar] = useState<null | 'reply' | 'all' | 'forward'>(null)
@@ -2143,6 +2183,7 @@ export default function DevMailPage() {
     setReplyToList([])
     setReplyCc([])
     setReplyBcc([])
+    setReplySendAnyway([])
     setReplyRecipsEdited(false)
     setReplyInline([])
     setReplyBar(null)
@@ -6232,6 +6273,7 @@ export default function DevMailPage() {
           delayed: scheduledAt && compose.delayKey !== 'custom' ? true : undefined,
           inReplyTo: compose.inReplyTo || undefined,
           track: composeTracked,
+          sendAnyway: compose.sendAnyway,
           actAs: sendAs?.address ?? actingAs ?? undefined,
           attachments: [
             ...attachable.map(({ filename, url, key }) => (key ? { filename, key } : { filename, path: url })),
@@ -6525,6 +6567,7 @@ export default function DevMailPage() {
         to: replyToList,
         cc: replyCc,
         bcc: replyBcc,
+        sendAnyway: replySendAnyway,
         subject: forwardSubject(target.subject, settings.subjectPrefixes),
         markdown: quickReply,
         bodyHtml: richReply(),
@@ -6550,6 +6593,7 @@ export default function DevMailPage() {
           : fallback,
       cc: replyRecipsEdited || replyCc.length ? replyCc : everyone.cc,
       bcc: replyBcc,
+      sendAnyway: replySendAnyway,
       subject: replySubject(target.subject, settings.subjectPrefixes),
       markdown: quickReply,
       bodyHtml: richReply(),
@@ -6612,6 +6656,7 @@ export default function DevMailPage() {
             ...inlinePayload(draft.inlineParts),
           ],
           inReplyTo: draft.inReplyTo || undefined,
+          sendAnyway: draft.sendAnyway,
           actAs: sendAs?.address ?? actingAs ?? undefined,
         }),
       })
@@ -6636,6 +6681,7 @@ export default function DevMailPage() {
       setReplyToList([])
       setReplyCc([])
       setReplyBcc([])
+    setReplySendAnyway([])
       setSentFlash('Sent')
       window.setTimeout(() => setSentFlash(''), 2500)
       window.setTimeout(loadSent, 1200)
@@ -6679,6 +6725,7 @@ export default function DevMailPage() {
         to: draft.to,
         cc: draft.cc,
         bcc: draft.bcc,
+        sendAnyway: draft.sendAnyway,
         subject: draft.subject,
         bodyHtml,
         quoteHtml: draft.quoteHtml ?? quoteBlock(fullFrom(target), target.receivedAt, target.html, target.text),
@@ -6702,6 +6749,7 @@ export default function DevMailPage() {
     setReplyToList([])
     setReplyCc([])
     setReplyBcc([])
+    setReplySendAnyway([])
     setReplyRecipsEdited(false)
     setReplyInline([])
   }
@@ -9408,7 +9456,7 @@ export default function DevMailPage() {
                       {attachments.map((attachment, index) => renderAttachChip(attachment, index, false))}
                     </div>
                   )}
-                  <BlockedNote recipients={[...phoneDraft.to, ...phoneDraft.cc, ...phoneDraft.bcc]} blocked={blockedMap} onRemove={dropRecipient} />
+                  <BlockedNote recipients={[...phoneDraft.to, ...phoneDraft.cc, ...phoneDraft.bcc]} blocked={blockedMap} sendAnyway={replySendAnyway} isAdmin={isAdmin} onRemove={dropRecipient} onToggleSendAnyway={toggleReplySendAnyway} />
                   <div className={styles.phoneReplyHead}>
                     <button type="button" className={styles.phoneReplyTo} onClick={() => openPhoneRecips(inbound)}>
                       {phoneSummary}
@@ -9500,17 +9548,17 @@ export default function DevMailPage() {
                         {replyFromRow(inbound)}
                         <div className={styles.replyRecipRow}>
                           <span className={styles.replyRecipLabel}>To</span>
-                          <ChipField chips={replyToList} onChange={next => { setReplyRecipsEdited(true); setReplyToList(next) }} placeholder="someone@example.com" suggest={suggestContacts} blocked={blockedMap} />
+                          <ChipField chips={replyToList} onChange={next => { setReplyRecipsEdited(true); setReplyToList(next) }} placeholder="someone@example.com" suggest={suggestContacts} blocked={withoutChosen(blockedMap, replySendAnyway)} />
                         </div>
                         <div className={styles.replyRecipRow}>
                           <span className={styles.replyRecipLabel}>Cc</span>
-                          <ChipField chips={replyCc} onChange={next => { setReplyRecipsEdited(true); setReplyCc(next) }} placeholder="cc@example.com" suggest={suggestContacts} blocked={blockedMap} />
+                          <ChipField chips={replyCc} onChange={next => { setReplyRecipsEdited(true); setReplyCc(next) }} placeholder="cc@example.com" suggest={suggestContacts} blocked={withoutChosen(blockedMap, replySendAnyway)} />
                         </div>
                         <div className={styles.replyRecipRow}>
                           <span className={styles.replyRecipLabel}>Bcc</span>
-                          <ChipField chips={replyBcc} onChange={next => { setReplyRecipsEdited(true); setReplyBcc(next) }} placeholder="bcc@example.com" suggest={suggestContacts} blocked={blockedMap} />
+                          <ChipField chips={replyBcc} onChange={next => { setReplyRecipsEdited(true); setReplyBcc(next) }} placeholder="bcc@example.com" suggest={suggestContacts} blocked={withoutChosen(blockedMap, replySendAnyway)} />
                         </div>
-                        <BlockedNote recipients={[...replyToList, ...replyCc, ...replyBcc]} blocked={blockedMap} onRemove={dropRecipient} />
+                        <BlockedNote recipients={[...replyToList, ...replyCc, ...replyBcc]} blocked={blockedMap} sendAnyway={replySendAnyway} isAdmin={isAdmin} onRemove={dropRecipient} onToggleSendAnyway={toggleReplySendAnyway} />
                       </div>
                     </div>
                   )}
@@ -10137,7 +10185,7 @@ export default function DevMailPage() {
         </div>
         <div className={styles.fieldRow}>
           <span className={styles.fieldLabel}>To</span>
-          <ChipField chips={compose.to} onChange={next => setCompose(data => ({ ...data, to: next }))} placeholder="someone@example.com" suggest={suggestContacts} blocked={blockedMap} />
+          <ChipField chips={compose.to} onChange={next => setCompose(data => ({ ...data, to: next }))} placeholder="someone@example.com" suggest={suggestContacts} blocked={withoutChosen(blockedMap, compose.sendAnyway)} />
           <button
             className={`${styles.ccToggle} ${showCcBcc ? styles.ccToggleOn : ''}`}
             onClick={() => {
@@ -10157,11 +10205,11 @@ export default function DevMailPage() {
           <div className={styles.ccRowsInner}>
             <div className={styles.fieldRow}>
               <span className={styles.fieldLabel}>Cc</span>
-              <ChipField chips={compose.cc} onChange={next => setCompose(data => ({ ...data, cc: next }))} placeholder="cc@example.com" suggest={suggestContacts} blocked={blockedMap} />
+              <ChipField chips={compose.cc} onChange={next => setCompose(data => ({ ...data, cc: next }))} placeholder="cc@example.com" suggest={suggestContacts} blocked={withoutChosen(blockedMap, compose.sendAnyway)} />
             </div>
             <div className={styles.fieldRow}>
               <span className={styles.fieldLabel}>Bcc</span>
-              <ChipField chips={compose.bcc} onChange={next => setCompose(data => ({ ...data, bcc: next }))} placeholder="bcc@example.com" suggest={suggestContacts} blocked={blockedMap} />
+              <ChipField chips={compose.bcc} onChange={next => setCompose(data => ({ ...data, bcc: next }))} placeholder="bcc@example.com" suggest={suggestContacts} blocked={withoutChosen(blockedMap, compose.sendAnyway)} />
             </div>
             <div className={styles.fieldRow}>
               <span className={styles.fieldLabel}>Reply</span>
@@ -10176,6 +10224,12 @@ export default function DevMailPage() {
         <BlockedNote
           recipients={[...compose.to, ...compose.cc, ...compose.bcc]}
           blocked={blockedMap}
+          sendAnyway={compose.sendAnyway}
+          isAdmin={isAdmin}
+          onToggleSendAnyway={address => {
+            setComposeError('')
+            setCompose(data => ({ ...data, sendAnyway: toggleAddress(data.sendAnyway, address) }))
+          }}
           onRemove={address => {
             const keep = (chip: string) => parseAddress(chip).toLowerCase() !== address
             setCompose(data => ({ ...data, to: data.to.filter(keep), cc: data.cc.filter(keep), bcc: data.bcc.filter(keep) }))
@@ -12726,7 +12780,7 @@ export default function DevMailPage() {
 
             {settingsTab === 'blocked' && (<>
             <p className={styles.settingsNote}>
-              Mail is never sent to these addresses. One lands here by itself when mail to it bounces for good or its
+              Mail to these addresses is stopped unless its writer chooses Send anyway for that one email. One lands here by itself when mail to it bounces for good or its
               owner marks our mail as spam, so a dead address cannot hurt how the rest of our mail is delivered.
               {isAdmin ? ' Unblock one once you know it works again.' : ' Ask an admin to unblock one that works again.'}
             </p>

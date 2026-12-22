@@ -12,6 +12,7 @@ after(() => rmSync(directory, { recursive: true, force: true }))
 
 let checkCalls = 0
 let velaAvailable = true
+const sentBodies: Array<Record<string, unknown>> = []
 globalThis.fetch = async (input, init) => {
   const url = String(input)
   assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer vela_test')
@@ -23,6 +24,10 @@ globalThis.fetch = async (input, init) => {
     return new Response(JSON.stringify({ data: known.filter(entry => asked.includes(entry.address.toLowerCase())) }))
   }
   if (url.startsWith('https://vela.example.com/api/v1/suppressions?address=')) return new Response(JSON.stringify({ still_blocked: null }))
+  if (url === 'https://vela.example.com/api/v1/emails') {
+    sentBodies.push(JSON.parse(String(init?.body)))
+    return new Response(JSON.stringify({ id: 'sent-1' }))
+  }
   throw new Error(`unexpected fetch ${url}`)
 }
 
@@ -38,6 +43,22 @@ test("addresses on Vela's shared list are refused before sending and remembered"
 
   assert.equal(await unblockAddress('dead@example.com'), null)
   assert.ok(!(await listBlocked()).some(entry => entry.address === 'dead@example.com'))
+})
+
+test('a blocked recipient gets the mail only when the sender chose to send anyway', async () => {
+  const { blockedAmong } = await import('./blocked.ts')
+  const { sendMail } = await import('./mail-provider.ts')
+  const mail = { from: 'us@example.com', to: ['Dead <dead@example.com>'], subject: 'Hello', text: 'Hello' }
+
+  await assert.rejects(sendMail(mail), { name: 'BlockedRecipientsError' })
+  await assert.rejects(sendMail({ ...mail, sendAnyway: ['fine@example.com'] }), { name: 'BlockedRecipientsError' })
+  assert.equal(sentBodies.length, 0)
+
+  const queued = JSON.parse(JSON.stringify({ ...mail, sendAnyway: ['dead@example.com'] }))
+  assert.equal((await sendMail(queued)).id, 'sent-1')
+  assert.deepEqual(sentBodies[0].to, ['Dead <dead@example.com>'])
+  assert.deepEqual(sentBodies[0].override_suppression, ['dead@example.com'])
+  assert.equal((await blockedAmong(['dead@example.com'])).length, 1, 'the address stays blocked for the next message')
 })
 
 test('an unreachable Vela never blocks a send on its own', async () => {

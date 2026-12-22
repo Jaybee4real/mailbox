@@ -2,7 +2,7 @@ import { BRAND } from '@/lib/brand'
 import { randomUUID } from 'node:crypto'
 import { NextResponse } from 'next/server'
 import { providerConfigProblem, sendMail } from '@/lib/mail-provider'
-import { mailAuthGuard, resolveAccount } from '@/lib/dev-auth'
+import { adminRefusal, mailAuthGuard, resolveAccount } from '@/lib/dev-auth'
 import { presign } from '@/lib/r2'
 import { listAccounts, recordContact, recordPixel, recordSentMeta, recordSentMessage, recordSentOrigin, replyMessageId } from '@/lib/mailbox'
 import { originHeaders, visitorContext } from '@/lib/client-context'
@@ -31,6 +31,8 @@ type SendBody = {
   track?: boolean
   /** Admin only: the mailbox to send on behalf of. */
   actAs?: string
+  /** Blocked recipients to send to anyway, for this message only. */
+  sendAnyway?: string[]
   attachments?: Array<{ filename: string; content?: string; path?: string; key?: string; contentId?: string; contentType?: string }>
 }
 
@@ -60,10 +62,17 @@ export async function POST(req: Request) {
   body.bcc = distinct(body.bcc)
   const recipients = body.to
 
-  const blocked = await blockedAmong([...recipients, ...(body.cc ?? []), ...(body.bcc ?? [])])
+  const chosen = new Set(Array.isArray(body.sendAnyway) ? body.sendAnyway.map(entry => addressKey(String(entry))) : [])
+  const listed = await blockedAmong([...recipients, ...(body.cc ?? []), ...(body.bcc ?? [])])
+  const blocked = listed.filter(entry => !chosen.has(entry.address))
   if (blocked.length) {
     return NextResponse.json({ ok: false, error: new BlockedRecipientsError(blocked).message, blocked }, { status: 422 })
   }
+  if (listed.some(entry => entry.reason === 'manual')) {
+    const refused = await adminRefusal(account, 'Only an admin can send to an address an admin blocked')
+    if (refused) return refused
+  }
+  const sendAnyway = listed.length ? listed.map(entry => entry.address) : undefined
 
   const configProblem = providerConfigProblem()
   if (configProblem) {
@@ -225,6 +234,7 @@ export async function POST(req: Request) {
         html: outgoingHtml,
         text: body.text,
         headers,
+        sendAnyway,
       },
     })
     await recordSentOrigin(scheduledId, owner ?? fromEmail, sender).catch(() => {})
@@ -248,6 +258,7 @@ export async function POST(req: Request) {
       // A person's own message is already in their Sent folder; the archive is for mail the
       // app sends on its own behalf, which no one would otherwise see.
       skipArchive: true,
+      sendAnyway,
     })
   } catch (sendError) {
     if (sendError instanceof BlockedRecipientsError) {
