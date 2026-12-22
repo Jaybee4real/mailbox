@@ -566,7 +566,11 @@ async function earliestFrom(domain: string): Promise<string | null> {
   const match = domain.includes('@')
     ? { sql: '(lower(from_addr) = ? OR lower(from_addr) LIKE ?)', args: [domain.toLowerCase(), `%<${domain.toLowerCase()}>`] }
     : domainMatch(domain)
-  const rows = await tagged(db(), `SELECT MIN(received_at) AS first FROM mail_inbox WHERE ${match.sql}`, match.args)
+  // Both halves read only their index. A plain MIN(received_at) opens every message, body and all, until one matches.
+  const rows = await tagged(db(), `
+    SELECT received_at AS first FROM mail_inbox INDEXED BY mail_inbox_received_idx
+    WHERE rowid IN (SELECT rowid FROM mail_inbox INDEXED BY mail_inbox_thread_state_idx WHERE ${match.sql})
+    ORDER BY received_at LIMIT 1`, match.args)
   return rows[0]?.first == null ? null : String(rows[0].first)
 }
 
@@ -2127,11 +2131,18 @@ export async function threadIdForMessage(ref: string, owner?: string | null): Pr
     WHERE id = ${clean} AND thread_id IS NOT NULL AND (${ownerKey} IS NULL OR lower(owner) = ${ownerKey})
     LIMIT 1`
   if (byId[0]?.thread_id) return String(byId[0].thread_id)
-  const byHeader = await sql`
+  const byMessageId = await sql`
     SELECT thread_id FROM mail_inbox
+    WHERE json_extract(thread_meta, '$."message-id"') = ${`<${clean}>`} AND thread_id IS NOT NULL
+      AND (${ownerKey} IS NULL OR lower(owner) = ${ownerKey})
+    LIMIT 1`
+  if (byMessageId[0]?.thread_id) return String(byMessageId[0].thread_id)
+  // This index carries thread_meta, so mail that only mentions the message is found without opening any message body.
+  const byHeader = await sql`
+    SELECT thread_id FROM mail_inbox INDEXED BY mail_inbox_reply_local_thread_idx
     WHERE thread_id IS NOT NULL AND (${ownerKey} IS NULL OR lower(owner) = ${ownerKey})
       AND instr(COALESCE(thread_meta, headers, ''), ${clean}) > 0
-    LIMIT 1`
+    ORDER BY rowid LIMIT 1`
   return byHeader[0]?.thread_id ? String(byHeader[0].thread_id) : null
 }
 

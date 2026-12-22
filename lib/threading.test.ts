@@ -100,3 +100,28 @@ test('a sent reply counts the received mail of the conversation it answers', asy
   ])
   assert.equal(groups.get('lag-reply')?.count, 3)
 })
+
+test('a sent reply finds the conversation it answered, by id, Message-ID or a mention', async () => {
+  const mailbox = await import('./mailbox.ts')
+  await receive('look-1', 'ada@lookup.example', 'Motor fleet', '2026-09-01T09:00:00.000Z', { 'message-id': '<look-1@lookup.example>' })
+  await receive('look-2', 'ada@lookup.example', 'Goods in transit', '2026-09-02T09:00:00.000Z', {
+    'message-id': '<look-2@lookup.example>',
+    'in-reply-to': '<gone@lookup.example>',
+    references: '<root@lookup.example> <gone@lookup.example>',
+  })
+  assert.equal(await mailbox.threadIdForMessage('look-1'), await threadOf('look-1'))
+  assert.equal(await mailbox.threadIdForMessage('<look-1@lookup.example>', owner.toUpperCase()), await threadOf('look-1'))
+  assert.equal(await mailbox.threadIdForMessage('<root@lookup.example>', owner), await threadOf('look-2'), 'a message we never held is found through mail that mentions it')
+  assert.equal(await mailbox.threadIdForMessage('<look-1@lookup.example>', 'someone-else@example.com'), null)
+  assert.equal(await mailbox.threadIdForMessage('<nowhere@lookup.example>'), null)
+})
+
+test("a sender's first message is the earliest from its domain, subdomains included", async () => {
+  const mailbox = await import('./mailbox.ts')
+  await receive('first-2', 'Bola <bola@First-Seen.example>', 'Second', '2026-08-02T09:00:00.000Z', {})
+  await receive('first-1', 'news@mail.first-seen.example', 'First', '2026-08-01T09:00:00.000Z', {})
+  await receive('first-0', 'x@notfirst-seen.example', 'Other', '2026-07-01T09:00:00.000Z', {})
+  assert.equal((await mailbox.senderStanding(owner, 'first-seen.example')).firstSeen, '2026-08-01T09:00:00.000Z')
+  assert.equal((await mailbox.senderStanding(owner, 'bola@first-seen.example')).firstSeen, '2026-08-02T09:00:00.000Z')
+  assert.equal((await mailbox.senderStanding(owner, 'unknown-sender.example')).firstSeen, null)
+})
