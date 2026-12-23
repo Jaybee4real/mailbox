@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { appCheckMode, appCheckVerdict } from './app-check'
 import { clientIp } from './client-context'
 import { clearRateLimit, clientKey, peekRateLimit, rateLimit } from './rate-limit'
 
@@ -13,7 +14,7 @@ export function nativeClient(req: Request): boolean {
   return req.headers.get('x-mail-client') === NATIVE_CLIENT && !req.headers.has('origin') && !req.headers.has('sec-fetch-mode')
 }
 
-export type NativeBudget = { scope: string; email: string; perIp: number; perAddress: number; windowMs: number }
+export type NativeBudget = { scope: string; email: string; perIp: number; perAddress: number; unattested: number; windowMs: number }
 
 const nativeAddressKey = (native: NativeBudget) => `${native.scope}-native-address:${native.email}`
 
@@ -30,6 +31,22 @@ export function chargeNative(req: Request, native: NativeBudget): NextResponse |
 
 export function clearNativeAddress(native: NativeBudget): void {
   clearRateLimit(nativeAddressKey(native))
+}
+
+type AttestedRoute = Pick<NativeBudget, 'scope' | 'unattested' | 'windowMs'>
+
+// Old app builds send no App Check token. monitor only logs them; prefer gives them one shared
+// budget per route across every IP, so a rotating-IP flood spends that; require refuses them.
+export async function unattestedNative(req: Request, route: AttestedRoute): Promise<NextResponse | null> {
+  const mode = appCheckMode()
+  if (mode === 'off' || !nativeClient(req)) return null
+  const verdict = await appCheckVerdict(req)
+  console.info(`[app-check] route=${route.scope} verdict=${verdict} mode=${mode}`)
+  if (verdict === 'valid' || mode === 'monitor') return null
+  if (mode === 'require') {
+    return NextResponse.json({ ok: false, code: 'app_update_required', error: 'Update the Vela app to sign in.' }, { status: 403 })
+  }
+  return rateLimit(`${route.scope}-native-unattested`, route.unattested, route.windowMs)
 }
 
 async function verified(token: string, ip: string | null): Promise<boolean> {
@@ -52,6 +69,8 @@ async function verified(token: string, ip: string | null): Promise<boolean> {
 export async function humanCheck(req: Request, token: unknown, native: NativeBudget): Promise<NextResponse | null> {
   if (!process.env.TURNSTILE_SECRET_KEY) return null
   if (nativeClient(req)) {
+    const unattested = await unattestedNative(req, native)
+    if (unattested) return unattested
     for (const [key, limit] of nativeKeys(req, native)) {
       const limited = peekRateLimit(key, limit)
       if (limited) return limited

@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server'
 import { getLoginChallenge, twoFactorState } from '@/lib/mailbox'
 import { clientKey, rateLimit } from '@/lib/rate-limit'
 import { sendEmailCode, signInBody, withDeviceCookie } from '@/lib/signin'
+import { unattestedNative } from '@/lib/turnstile'
 import { VelaRateLimitError, rateLimitedResponse } from '@/lib/vela'
 import { EMAIL_RESEND_MS, isChallengeId, maskEmail } from '@/lib/two-factor'
 
@@ -10,6 +11,7 @@ export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
 const WINDOW_MS = 15 * 60 * 1000
+const NATIVE_UNATTESTED = 60
 
 export async function POST(req: Request) {
   const { body, refused } = await signInBody(req)
@@ -23,6 +25,8 @@ export async function POST(req: Request) {
   if (!isChallengeId(challengeId)) return expired
   const limited = rateLimit(`${clientKey(req, 'login-email-code')}:${challengeId}`, 8, WINDOW_MS)
   if (limited) return limited
+  const unattested = await unattestedNative(req, { scope: 'login-email-code', unattested: NATIVE_UNATTESTED, windowMs: WINDOW_MS })
+  if (unattested) return unattested
 
   const challenge = await getLoginChallenge(challengeId)
   if (!challenge || challenge.purpose !== 'signin') return expired
