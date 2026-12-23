@@ -18,9 +18,15 @@ const MAX_PASSKEYS = 20
 export const VELA_IOS_APP_IDS = (process.env.VELA_IOS_APP_IDS ?? '4243C6RH8A.africa.novacraft.velamail')
   .split(',').map(value => value.trim()).filter(Boolean)
 export const VELA_ANDROID_PACKAGE = process.env.VELA_ANDROID_PACKAGE?.trim() || 'africa.novacraft.velamail'
-// The Play app-signing key and the private upload key. The debug keystore is public, so it is never trusted here.
-export const VELA_ANDROID_CERTS = (process.env.VELA_ANDROID_CERT_SHA256
-  ?? 'AC:EF:96:D7:AD:40:9A:9C:37:9C:A9:DA:93:C4:81:82:BA:DE:26:78:6E:D5:9D:B9:BB:78:2B:6F:78:BD:47:B8,6B:11:8D:FD:5A:4E:66:34:92:DD:DA:9C:5F:03:1B:5B:E7:4B:96:EF:12:54:7C:8E:1D:52:D0:8C:0B:D9:74:FC')
+// Play signs with three keys: Android 17+ checks the current classical and post-quantum keys, older phones the previous one.
+// The fourth is the private upload key. The debug keystore is public, so it is never trusted here.
+const DEFAULT_ANDROID_CERTS = [
+  'AC:EF:96:D7:AD:40:9A:9C:37:9C:A9:DA:93:C4:81:82:BA:DE:26:78:6E:D5:9D:B9:BB:78:2B:6F:78:BD:47:B8',
+  'A5:82:88:C8:EC:75:D8:E4:8F:BF:86:6A:EA:33:CF:F6:0A:5A:FC:16:D9:9E:FF:E4:7C:C7:21:2F:4B:BA:FF:10',
+  'E0:22:1F:44:91:DC:B3:BD:3F:A3:AE:0E:84:2C:83:6E:66:D5:14:EE:64:A6:28:56:53:83:26:CD:05:BE:B4:20',
+  '6B:11:8D:FD:5A:4E:66:34:92:DD:DA:9C:5F:03:1B:5B:E7:4B:96:EF:12:54:7C:8E:1D:52:D0:8C:0B:D9:74:FC',
+].join(',')
+export const VELA_ANDROID_CERTS = (process.env.VELA_ANDROID_CERT_SHA256 ?? DEFAULT_ANDROID_CERTS)
   .split(',').map(value => value.trim().toUpperCase()).filter(value => /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(value))
 
 export function relyingParty(publicUrl = BRAND.publicUrl, androidCerts = VELA_ANDROID_CERTS) {

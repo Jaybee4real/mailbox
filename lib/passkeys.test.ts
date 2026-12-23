@@ -8,6 +8,7 @@ import {
   androidOrigin, cleanName, completeRegistration, completeSignin, listPasskeys, registrationOptions, relyingParty,
   removeAllPasskeys, removePasskey, signinOptions, userHandle,
 } from './passkeys'
+import { GET as assetLinks } from '../app/.well-known/assetlinks.json/route'
 
 const b64url = (bytes: Uint8Array | Buffer) => Buffer.from(bytes).toString('base64url')
 
@@ -64,6 +65,13 @@ test('the relying party is the mailbox host, and only release-signed Android bui
   assert.equal(androidOrigin('00:'.repeat(31) + '00'), `android:apk-key-hash:${b64url(Buffer.alloc(32))}`)
   assert.deepEqual(userHandle('Ada@Example.com'), userHandle('ada@example.com'))
   assert.equal(cleanName('  iPhone\u0000 15 '), 'iPhone 15')
+})
+
+test('assetlinks.json lists the three Play signing keys and the upload key', async () => {
+  const [statement] = await assetLinks().json()
+  assert.equal(statement.target.package_name, 'africa.novacraft.velamail')
+  assert.deepEqual(statement.target.sha256_cert_fingerprints.map((fingerprint: string) => fingerprint.slice(0, 11)),
+    ['AC:EF:96:D7', 'A5:82:88:C8', 'E0:22:1F:44', '6B:11:8D:FD'])
 })
 
 test('a passkey registers with the account password flow and signs that account in, once per challenge', async () => {
