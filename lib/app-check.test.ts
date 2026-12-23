@@ -20,6 +20,7 @@ const IOS_APP = '1:1094269359826:ios:app'
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
 const { privateKey: strangerKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
 const KID = 'test-kid'
+const CHALLENGE = 'c'.repeat(32)
 
 let keyFetches = 0
 const realFetch = globalThis.fetch
@@ -109,12 +110,51 @@ test('without a project number or app list the check is off', async () => {
   process.env.FIREBASE_APP_CHECK_APPS = ''
   assert.equal(appCheckMode(), 'off')
   process.env.FIREBASE_APP_CHECK_APPS = apps
+  assert.equal(appCheckMode(), 'monitor')
+  process.env.APP_CHECK_MODE = 'prefer'
   assert.equal(appCheckMode(), 'prefer')
   process.env.APP_CHECK_MODE = 'require'
   assert.equal(appCheckMode(), 'require')
 })
 
-test('old app builds without a token share one reset budget across every IP; attested ones do not spend it', async () => {
+test('the verdict tells a missing token from an invalid one', async () => {
+  const { appCheckVerdict } = await import('./app-check.ts')
+  assert.equal(await appCheckVerdict(withToken()), 'missing')
+  assert.equal(await appCheckVerdict(withToken(mint({ claims: { exp: 1 } }))), 'invalid')
+  assert.equal(await appCheckVerdict(withToken(mint())), 'valid')
+})
+
+test('monitor mode logs each verdict, never the token, and refuses nothing', async context => {
+  const { POST } = await import('../app/api/mail/request-reset/route.ts')
+  const logged: string[] = []
+  context.mock.method(console, 'info', (line: string) => logged.push(line))
+  const forged = mint({ key: strangerKey })
+  for (let count = 0; count < 25; count++) {
+    assert.equal((await POST(resetRequest({ email: `monitor-${count}@example.com`, token: count % 2 ? forged : undefined }))).status, 200)
+  }
+  assert.equal(logged[0], '[app-check] route=request-reset verdict=missing mode=monitor')
+  assert.equal(logged[1], '[app-check] route=request-reset verdict=invalid mode=monitor')
+  assert.ok(logged.every(line => !line.includes(forged)))
+})
+
+test('asking for an emailed code needs a token in require mode, except from a browser', async () => {
+  process.env.APP_CHECK_MODE = 'require'
+  const { POST } = await import('../app/api/mail/login/email-code/route.ts')
+  const ask = (headers: Record<string, string>) =>
+    POST(
+      new Request('https://mail.example.com/api/mail/login/email-code', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-real-ip': freshIp(), ...headers },
+        body: JSON.stringify({ challenge: CHALLENGE }),
+      }),
+    )
+  assert.equal((await ask({ 'x-mail-client': 'vela-native' })).status, 403)
+  assert.equal((await ask({ 'x-mail-client': 'vela-native', 'x-firebase-appcheck': mint() })).status, 401)
+  assert.equal((await ask({ origin: 'https://mail.example.com', 'sec-fetch-mode': 'cors' })).status, 401)
+})
+
+test('in prefer mode old app builds share one reset budget across every IP; attested ones do not spend it', async () => {
+  process.env.APP_CHECK_MODE = 'prefer'
   const { POST } = await import('../app/api/mail/request-reset/route.ts')
   for (let count = 0; count < 20; count++) assert.equal((await POST(resetRequest({ email: `old-${count}@example.com` }))).status, 200)
   assert.equal((await POST(resetRequest({ email: 'old-20@example.com' }))).status, 429)

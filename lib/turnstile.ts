@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { appCheckMode, appCheckVerified } from './app-check'
+import { appCheckMode, appCheckVerdict } from './app-check'
 import { clientIp } from './client-context'
 import { clearRateLimit, clientKey, peekRateLimit, rateLimit } from './rate-limit'
 
@@ -33,15 +33,20 @@ export function clearNativeAddress(native: NativeBudget): void {
   clearRateLimit(nativeAddressKey(native))
 }
 
-// Old app builds send no App Check token, so until APP_CHECK_MODE=require they share one
-// budget per route across every IP: a rotating-IP flood spends that, not the per-IP ones.
-async function unattestedNative(req: Request, native: NativeBudget): Promise<NextResponse | null> {
+type AttestedRoute = Pick<NativeBudget, 'scope' | 'unattested' | 'windowMs'>
+
+// Old app builds send no App Check token. monitor only logs them; prefer gives them one shared
+// budget per route across every IP, so a rotating-IP flood spends that; require refuses them.
+export async function unattestedNative(req: Request, route: AttestedRoute): Promise<NextResponse | null> {
   const mode = appCheckMode()
-  if (mode === 'off' || (await appCheckVerified(req))) return null
+  if (mode === 'off' || !nativeClient(req)) return null
+  const verdict = await appCheckVerdict(req)
+  console.info(`[app-check] route=${route.scope} verdict=${verdict} mode=${mode}`)
+  if (verdict === 'valid' || mode === 'monitor') return null
   if (mode === 'require') {
     return NextResponse.json({ ok: false, code: 'app_update_required', error: 'Update the Vela app to sign in.' }, { status: 403 })
   }
-  return rateLimit(`${native.scope}-native-unattested`, native.unattested, native.windowMs)
+  return rateLimit(`${route.scope}-native-unattested`, route.unattested, route.windowMs)
 }
 
 async function verified(token: string, ip: string | null): Promise<boolean> {

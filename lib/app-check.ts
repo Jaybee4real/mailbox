@@ -10,7 +10,8 @@ const CLOCK_SKEW_S = 60
 type KeySet = { keys: Map<string, KeyObject>; fetchedAt: number }
 let keySet: KeySet | null = null
 
-export type AppCheckMode = 'off' | 'prefer' | 'require'
+export type AppCheckMode = 'off' | 'monitor' | 'prefer' | 'require'
+export type AppCheckVerdict = 'valid' | 'missing' | 'invalid'
 
 const projectNumber = () => process.env.FIREBASE_PROJECT_NUMBER?.trim() || ''
 const allowedApps = () =>
@@ -22,8 +23,8 @@ const allowedApps = () =>
 export function appCheckMode(): AppCheckMode {
   if (!projectNumber() || allowedApps().length === 0) return 'off'
   const mode = process.env.APP_CHECK_MODE?.trim()
-  if (mode === 'off' || mode === 'require') return mode
-  return 'prefer'
+  if (mode === 'off' || mode === 'prefer' || mode === 'require') return mode
+  return 'monitor'
 }
 
 async function loadKeys(now: number): Promise<KeySet> {
@@ -80,6 +81,11 @@ export async function appCheckVerified(req: Request, now = Date.now()): Promise<
   } catch {
     return false
   }
+}
+
+export async function appCheckVerdict(req: Request): Promise<AppCheckVerdict> {
+  if (!req.headers.get(APP_CHECK_HEADER)) return 'missing'
+  return (await appCheckVerified(req)) ? 'valid' : 'invalid'
 }
 
 export function resetAppCheckKeysForTests(): void {
