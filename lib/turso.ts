@@ -11,6 +11,8 @@ import { createClient, type Client, type InValue } from '@libsql/client'
 
 export type SqlTag = (strings: TemplateStringsArray, ...values: unknown[]) => Promise<Record<string, unknown>[]>
 
+const LOCK_WAIT_MS = 5000
+
 let cached: Client | null = null
 
 function client(): Client {
@@ -19,7 +21,7 @@ function client(): Client {
   const authToken = process.env.DATABASE_AUTH_TOKEN ?? process.env.TURSO_AUTH_TOKEN
   if (!url) throw new Error('DATABASE_URL must be configured')
   // Embedded replicas and file: URLs need no token; a remote libsql:// URL does.
-  cached = createClient({ url, ...(authToken ? { authToken } : {}) })
+  cached = createClient({ url, timeout: LOCK_WAIT_MS, ...(authToken ? { authToken } : {}) })
   return cached
 }
 
