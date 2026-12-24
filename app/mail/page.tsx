@@ -5608,6 +5608,10 @@ export default function DevMailPage() {
     [apiHeaders],
   )
 
+  const showDraftSaving = useEffectEvent(() => {
+    if (draftStatus !== 'saving') setDraftStatus('saving')
+  })
+
   useEffect(() => {
     if (!composeOpen) {
       draftEdited.current = false
@@ -5618,7 +5622,7 @@ export default function DevMailPage() {
     draftEdited.current = true
     if (edited) {
       draftSaveRun.current += 1
-      setDraftStatus('saving')
+      showDraftSaving()
     }
     if (draftTimerRef.current) clearTimeout(draftTimerRef.current)
     draftTimerRef.current = setTimeout(() => {
