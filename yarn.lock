@@ -942,27 +942,28 @@
     tslib "^2.8.1"
     tsyringe "^4.10.0"
 
-"@posthog/browser-common@^0.10.7":
-  version "0.10.8"
-  resolved "https://registry.yarnpkg.com/@posthog/browser-common/-/browser-common-0.10.8.tgz#508e55f5f305e5b17d076fdc720ad3bf784aca5c"
-  integrity sha512-TQmqLVNFoKaL4dDV5Q8AScX2dIwdq8By2cj2KU1hMGe88tn7Usbf3U/hv5okhobEojntqJeslPIRBrG79Su+vg==
+"@posthog/browser-common@0.16.9", "@posthog/browser-common@^0.16.9":
+  version "0.16.9"
+  resolved "https://registry.yarnpkg.com/@posthog/browser-common/-/browser-common-0.16.9.tgz#7cb0f2dbd797c0b9f0dd9e10cc5d1da3f026213b"
+  integrity sha512-TGN8/NRwGCA1bYBElAbJk+DLOeFSwpzK/edTfOnE8tdgH/yB+6pukHSP2OzyhzRZCEyopU756jYA/rGd1sIfXQ==
   dependencies:
-    "@posthog/core" "^1.67.1"
-    "@posthog/types" "^1.423.0"
-    dompurify "^3.4.13"
+    "@posthog/core" "^1.73.6"
+    "@posthog/types" "^1.429.3"
+    dompurify "^3.5.0"
+    fflate "^0.4.8"
     preact "^10.29.3"
 
-"@posthog/core@^1.65.0", "@posthog/core@^1.67.1":
-  version "1.69.2"
-  resolved "https://registry.yarnpkg.com/@posthog/core/-/core-1.69.2.tgz#3f65b803138e483cf472a9d1f236f7e99c330358"
-  integrity sha512-toMfPKklwLW+a4ZY3/EzM3GNMVXmk2ylGb8NPJXRH4igXMoI8wgNL2jqXOiglWAXqFBLZGYFN1oQx6LVmUTxTg==
+"@posthog/core@1.73.6", "@posthog/core@^1.73.6":
+  version "1.73.6"
+  resolved "https://registry.yarnpkg.com/@posthog/core/-/core-1.73.6.tgz#bec5b867d8224c4dd6f3e40f1c38dc93678c9147"
+  integrity sha512-GFyJdVwoit9nQ++AAejDMfYBn8bBP3ad1rOtsIGZCFwJaAZeJ1ZF19LOALkTd1W9etytlu5UT9NvT/5gvWW9vw==
   dependencies:
-    "@posthog/types" "^1.427.0"
+    "@posthog/types" "^1.429.2"
 
-"@posthog/types@^1.422.0", "@posthog/types@^1.423.0", "@posthog/types@^1.427.0":
-  version "1.427.1"
-  resolved "https://registry.yarnpkg.com/@posthog/types/-/types-1.427.1.tgz#136b3897f8b8d3f05aff0671b2bcf2e8a723b0cf"
-  integrity sha512-Kx9hWf6Au64CrBLafscANAeswkRFUMs4zlU9/gwB2Hf/9ggU9YNjbw/MQA5tt7cbzTCkh+4fNIPjQeJz7/j63w==
+"@posthog/types@1.429.3", "@posthog/types@^1.429.2", "@posthog/types@^1.429.3":
+  version "1.429.3"
+  resolved "https://registry.yarnpkg.com/@posthog/types/-/types-1.429.3.tgz#af76af4977f230f7950c3896a1be8ba7576b7929"
+  integrity sha512-3Zsv3DD4qnoESOfVaPBOmfvtHuQ0cfVsQaQ7kS5FkjW+mzVm3wViKwwM34LXtSXABfOX1676x33RKyKCK3UC5Q==
 
 "@rollup/plugin-commonjs@28.0.1":
   version "28.0.1"
@@ -2249,7 +2250,7 @@ doctrine@^2.1.0:
   dependencies:
     esutils "^2.0.2"
 
-dompurify@^3.4.13:
+dompurify@^3.5.0:
   version "3.5.0"
   resolved "https://registry.yarnpkg.com/dompurify/-/dompurify-3.5.0.tgz#4df6b4440b60c8ce3de64d743a11aef9fd4a2891"
   integrity sha512-LYC0ZkE8P1V42JsRYTwMdme/2ET8SpOc5AA2eOFjP/IadvRd2fwiT4TVz5vkfy0XUx12aS2UaRkTnfVPNOv9vw==
@@ -3696,19 +3697,18 @@ postcss@8.5.23:
     picocolors "^1.1.1"
     source-map-js "^1.2.1"
 
-posthog-js@1.447.6:
-  version "1.447.6"
-  resolved "https://registry.yarnpkg.com/posthog-js/-/posthog-js-1.447.6.tgz#3ed7e10c40c05ee32b70cbe4b0d0b46ee277bdc1"
-  integrity sha512-OzCmx4jQJRQngf6QZ8rf8IwJpCpbDXV2f1wMMKi+HdfwZ+YhYXe3KXda/6G+l5guqoKos9NwFiwFrZgI60W79w==
+posthog-js@1.464.2:
+  version "1.464.2"
+  resolved "https://registry.yarnpkg.com/posthog-js/-/posthog-js-1.464.2.tgz#9e95881c864a0df80d7f015c0a2b1e1390c5a2ab"
+  integrity sha512-URBI+rgAVL7l+jcrIHNMS0FhhlP0W3zGgIqUSVselbcbMwP+GJ6xWH085pZt6JTyXSXU+HSGwXzjnpnYfRPH7w==
   dependencies:
-    "@posthog/browser-common" "^0.10.7"
-    "@posthog/core" "^1.65.0"
-    "@posthog/types" "^1.422.0"
+    "@posthog/browser-common" "^0.16.9"
+    "@posthog/core" "^1.73.6"
+    "@posthog/types" "^1.429.3"
     core-js "^3.49.0"
-    dompurify "^3.4.13"
+    dompurify "^3.5.0"
     fflate "^0.4.8"
     preact "^10.29.3"
-    query-selector-shadow-dom "^1.0.1"
     web-vitals "^6.2.1"
     web-vitals-soft-navs "npm:web-vitals@6.2.1"
 
@@ -3870,11 +3870,6 @@ qrcode-generator@2.0.4:
   version "2.0.4"
   resolved "https://registry.yarnpkg.com/qrcode-generator/-/qrcode-generator-2.0.4.tgz#e8b3f30922577eba52078aa9c0d5a2a74fe1fd94"
   integrity sha512-mZSiP6RnbHl4xL2Ap5HfkjLnmxfKcPWpWe/c+5XxCuetEenqmNFf1FH/ftXPCtFG5/TDobjsjz6sSNL0Sr8Z9g==
-
-query-selector-shadow-dom@^1.0.1:
-  version "1.0.1"
-  resolved "https://registry.yarnpkg.com/query-selector-shadow-dom/-/query-selector-shadow-dom-1.0.1.tgz#1c7b0058eff4881ac44f45d8f84ede32e9a2f349"
-  integrity sha512-lT5yCqEBgfoMYpf3F2xQRK7zEr1rhIIZuceDK6+xRkJQ4NMbHTwXqk4NkwDwQMNqXgG9r9fyHnzwNVs6zV5KRw==
 
 queue-microtask@^1.2.2:
   version "1.2.3"

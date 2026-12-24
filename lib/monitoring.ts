@@ -1,4 +1,5 @@
 import type { Breadcrumb, ErrorEvent, NodeOptions } from '@sentry/nextjs'
+import type { CaptureResult, PostHogConfig } from 'posthog-js'
 
 export const TRACES_SAMPLE_RATE = 0.05
 
@@ -55,3 +56,48 @@ export function scrubBreadcrumb(breadcrumb: Breadcrumb): Breadcrumb | null {
   }
   return { ...breadcrumb, data }
 }
+
+const POSTHOG_HOST = 'https://us.i.posthog.com'
+const FULL_LINK = /https?:\/\/[^\s"'<>]+/g
+const EMAIL = /[\w.+-]{1,64}(@|%40)[\w-]{1,63}(\.[\w-]{1,63})+/g
+const SHARE_PATH = /(\/share\/)[^/\s?#"'<>]+/g
+
+export function scrubText(text: string): string {
+  const linkless = /^\/\S*$/.test(text) ? withoutQuery(text) : text.replace(FULL_LINK, withoutQuery)
+  return linkless.replace(SHARE_PATH, '$1[link]').replace(EMAIL, '[email]')
+}
+
+function scrubValue(value: unknown): unknown {
+  if (typeof value === 'string') return scrubText(value)
+  if (Array.isArray(value)) return value.map(scrubValue)
+  if (value && Object.getPrototypeOf(value) === Object.prototype) {
+    return Object.fromEntries(Object.entries(value).map(([name, entry]) => [name, scrubValue(entry)]))
+  }
+  return value
+}
+
+export function scrubAnalyticsEvent(event: CaptureResult | null, tenant: string): CaptureResult | null {
+  if (!event) return null
+  const labels = { product: 'vela-mail', surface: 'web', tenant }
+  if (event.event === '$snapshot') return { ...event, properties: { ...event.properties, ...labels } }
+  const scrubbed = scrubValue({ properties: event.properties, $set: event.$set, $set_once: event.$set_once }) as Partial<CaptureResult>
+  return { ...event, ...scrubbed, properties: { ...scrubbed.properties, ...labels } }
+}
+
+export const analyticsOptions = (tenant: string): Partial<PostHogConfig> => ({
+  api_host: POSTHOG_HOST,
+  person_profiles: 'identified_only',
+  persistence: 'localStorage',
+  autocapture: false,
+  capture_pageview: true,
+  disable_surveys: true,
+  advanced_disable_feature_flags: true,
+  before_send: event => scrubAnalyticsEvent(event, tenant),
+  session_recording: {
+    maskAllInputs: true,
+    maskTextSelector: '*',
+    blockSelector: 'img, iframe, video, canvas, svg image',
+    maskAttributeFn: (_name, value) => (typeof value === 'string' ? scrubText(value) : value),
+    maskCapturedNetworkRequestFn: request => ({ ...request, name: request.name && scrubText(request.name) }),
+  },
+})

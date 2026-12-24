@@ -58,7 +58,7 @@
     "@tiptap/starter-kit": "^3.31.3",
     "next": "16.4.5",
     "nspell": "2.1.5",
-    "posthog-js": "1.447.6",
+    "posthog-js": "1.464.2",
     "qrcode-generator": "2.0.4",
     "react": "19.3.0",
     "react-dom": "19.3.0",
@@ -74,5 +74,10 @@
     "eslint": "9.39.5",
     "eslint-config-next": "16.4.5",
     "typescript": "6.0.3"
+  },
+  "resolutions": {
+    "@posthog/browser-common": "0.16.9",
+    "@posthog/core": "1.73.6",
+    "@posthog/types": "1.429.3"
   }
 }
