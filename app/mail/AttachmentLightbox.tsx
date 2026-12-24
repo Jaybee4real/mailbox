@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import styles from './page.module.css'
+import { pressedLetter } from './shortcuts'
 import { THUMB_WIDTH } from '@/lib/thumb-size'
 
 export type PreviewItem = { filename: string; url: string; size?: number; contentType?: string }
@@ -161,8 +162,8 @@ export default function AttachmentLightbox({
       else if (event.key === '+' || event.key === '=') step(ZOOM_STEP)
       else if (event.key === '-') step(-ZOOM_STEP)
       else if (event.key === '0') reset()
-      else if (event.key.toLowerCase() === 'r') setRotation(current => (current + 90) % 360)
-      else if (event.key.toLowerCase() === 'f') {
+      else if (pressedLetter(event) === 'r') setRotation(current => (current + 90) % 360)
+      else if (pressedLetter(event) === 'f') {
         if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
         else shellRef.current?.requestFullscreen?.().catch(() => {})
       }

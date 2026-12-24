@@ -114,9 +114,12 @@ const COMPOSE_KEYS: Record<string, ShortcutAction> = {
 
 const SYMBOLS = new Set(['#', '!', '?', '*', '/'])
 
+// Browser autofill fires keydown events that carry no key.
+export const pressedLetter = ({ key }: { key?: string }): string => (key?.length === 1 ? key.toLowerCase() : (key ?? ''))
+
 export const resolveShortcut = (press: ShortcutKey, context: ShortcutContext): ShortcutResult => {
-  const letter = press.key.length === 1 ? press.key.toLowerCase() : press.key
-  if (press.alt) return null
+  const letter = pressedLetter(press)
+  if (!letter || press.alt) return null
 
   if (press.mod) {
     if (press.shift && context.inCompose && context.enabled) {

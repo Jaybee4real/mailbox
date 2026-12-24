@@ -17,6 +17,7 @@ import Highlight from '@tiptap/extension-highlight'
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table'
 import { safeHref } from '@/lib/email-html'
 import styles from './page.module.css'
+import { createEchoTracker } from './editor-echo'
 import { TAB_TEXT, tabPress } from './tabKey'
 import { useOutsideClose } from './useOutsideClose'
 import { WRITING_DEFAULTS, type WritingSettings } from './writing/settings'
@@ -1122,6 +1123,7 @@ export default function RichEditor({
   const pastedTimer = useRef<number | undefined>(undefined)
   useEffect(() => () => window.clearTimeout(pastedTimer.current), [])
   const [, setTick] = useState(0)
+  const [echoes] = useState(createEchoTracker)
   const findInputRef = useRef<HTMLInputElement>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
 
@@ -1275,7 +1277,9 @@ export default function RichEditor({
       setPasted(pastingRef.current)
       if (pastingRef.current) pastedTimer.current = window.setTimeout(() => setPasted(false), PASTE_UNDO_MS)
       pastingRef.current = false
-      onChange(instance.getHTML())
+      const written = instance.getHTML()
+      echoes.sent(written)
+      onChange(written)
       setWordCount(countWords(instance.state.doc.textContent))
     },
     onCreate: ({ editor: instance }) => setWordCount(countWords(instance.state.doc.textContent)),
@@ -1294,11 +1298,11 @@ export default function RichEditor({
   // Only push content in when it changed elsewhere — writing on every keystroke would
   // reset the cursor to the start of the document.
   useEffect(() => {
-    if (!editor) return
+    if (!editor || echoes.isEcho(html)) return
     // An empty document reads back as <p></p>, so compare against that rather than the
     // empty string — otherwise every render while empty resets the caret.
     if ((html || '<p></p>') !== editor.getHTML()) editor.commands.setContent(html || '', { emitUpdate: false })
-  }, [html, editor])
+  }, [html, editor, echoes])
 
   useEffect(() => {
     editorRef.current = editor
