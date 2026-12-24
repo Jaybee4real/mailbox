@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { resolveShortcut, type ShortcutContext, type ShortcutKey } from './shortcuts'
+import { pressedLetter, resolveShortcut, type ShortcutContext, type ShortcutKey } from './shortcuts'
 
 const press = (key: string, extra: Partial<ShortcutKey> = {}): ShortcutKey => ({ key, shift: false, mod: false, alt: false, ...extra })
 const folder: ShortcutContext = { enabled: true, typing: false, inCompose: false, chord: null }
@@ -53,4 +53,11 @@ test('compose keys need the panel focused and shortcuts on', () => {
 test('arrows move through the list even with shortcuts off', () => {
   assert.deepEqual(resolveShortcut(press('ArrowDown'), { ...folder, enabled: false }), { action: 'next' })
   assert.equal(resolveShortcut(press('ArrowDown'), { ...folder, typing: true }), null)
+})
+
+test('a keydown from browser autofill has no key and does nothing', () => {
+  const autofill = { ...press(''), key: undefined } as unknown as ShortcutKey
+  assert.equal(resolveShortcut(autofill, folder), null)
+  assert.equal(pressedLetter({}), '')
+  assert.equal(pressedLetter({ key: 'F' }), 'f')
 })
