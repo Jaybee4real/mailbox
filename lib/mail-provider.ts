@@ -33,25 +33,29 @@ export const providerConfigProblem = velaConfigProblem
 const compactContext = (context: SendContext) =>
   Object.fromEntries(Object.entries(context).filter(([, value]) => typeof value === 'string' && value))
 
+const oneLine = (value: string) => value.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').trim()
+
 export function velaSendBody(payload: SendPayload): Record<string, unknown> {
+  const sender = oneLine(payload.from)
+  const fromName = oneLine(payload.fromName ?? '').replace(/[<>"]/g, '')
   return {
-    from: payload.fromName ? `${payload.fromName.replace(/[<>"\r\n]/g, '')} <${payload.from}>` : payload.from,
-    to: payload.to,
-    subject: payload.subject,
+    from: fromName ? `${fromName} <${sender}>` : sender,
+    to: payload.to.map(oneLine),
+    subject: oneLine(payload.subject),
     text: payload.text?.trim() || ' ',
     ...(payload.html ? { html: payload.html } : {}),
-    ...(payload.cc?.length ? { cc: payload.cc } : {}),
-    ...(payload.bcc?.length ? { bcc: payload.bcc } : {}),
-    ...(payload.replyTo ? { reply_to: payload.replyTo } : {}),
+    ...(payload.cc?.length ? { cc: payload.cc.map(oneLine) } : {}),
+    ...(payload.bcc?.length ? { bcc: payload.bcc.map(oneLine) } : {}),
+    ...(payload.replyTo ? { reply_to: oneLine(payload.replyTo) } : {}),
     ...(payload.scheduledAt ? { scheduled_at: payload.scheduledAt } : {}),
-    ...(payload.headers && Object.keys(payload.headers).length ? { headers: payload.headers } : {}),
+    ...(payload.headers && Object.keys(payload.headers).length ? { headers: Object.fromEntries(Object.entries(payload.headers).map(([name, value]) => [oneLine(name), oneLine(value)])) } : {}),
     ...(payload.attachments?.length
       ? {
           attachments: payload.attachments.map(file => ({
-            filename: file.filename,
+            filename: oneLine(file.filename),
             content: file.content.replace(/\s+/g, ''),
-            ...(file.contentType ? { content_type: file.contentType } : {}),
-            ...(file.contentId ? { content_id: file.contentId.replace(/^<|>$/g, '') } : {}),
+            ...(file.contentType ? { content_type: oneLine(file.contentType) } : {}),
+            ...(file.contentId ? { content_id: oneLine(file.contentId).replace(/^<|>$/g, '') } : {}),
           })),
         }
       : {}),
