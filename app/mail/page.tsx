@@ -15,6 +15,7 @@ import { InstallGuide } from './InstallGuide'
 import RichEditor from './RichEditor'
 import type { Editor } from '@tiptap/react'
 import { inlineEmailStyles, htmlToPlainText, dropUnreachableImages, keepBlankLines, keepSpaces, outlookSafeImages, stripOwnPixel, healGooglePrivateImages } from '@/lib/email-html'
+import { frameSandbox, ownLinkTargets, takeLinkElements } from '@/lib/mail-frame'
 import { adaptiveEmail, designedForLight, designsForDark, nestsAdaptive, pinColorScheme } from '@/lib/color-scheme'
 import { BUILTIN_FONTS, DEFAULT_LINE_SPACING, EMPTY_FONT, FONT_SIZES, LINE_SPACINGS, fontFaceCss, fontStack, lineSpacingOf, type BaseFont, type CustomFont, paragraphGap } from '@/lib/fonts'
 import MailSelect, { GLYPH } from './MailSelect'
@@ -1183,27 +1184,11 @@ function sentByUs(address: string): boolean {
   return MAIL_ADDRESSES.includes(email) || LOGIN_DOMAINS.includes(domain)
 }
 
-/**
- * A sender's own link targets are dropped, so the base target sends every link to a new tab;
- * only a resend link back into this mailbox is let through to replace the page it sits in.
- */
-function ownLinkTargets(html: string): string {
-  if (typeof window === 'undefined') return html
-  return html.replace(/<(a|area)\b[^>]*>/gi, tag => {
-    const stripped = tag.replace(/\starget\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-    const href = stripped.match(/\shref\s*=\s*(?:"([^"]*)"|'([^']*)')/i)
-    try {
-      const url = new URL((href?.[1] ?? href?.[2] ?? '').replace(/&amp;/g, '&'), window.location.href)
-      if (url.origin === window.location.origin && url.pathname === '/mail' && url.searchParams.has('resend')) {
-        return stripped.replace(/\s*\/?>$/, ' target="_top">')
-      }
-    } catch {}
-    return stripped
-  })
-}
-
 // When allowRemote is false the CSP blocks remote fetches so tracking pixels never load.
-function frameHtml(source: string, allowRemote: boolean, spacing = DEFAULT_LINE_SPACING, theme: ThemeBase = 'light'): string {
+function mailFrame(
+  source: string,
+  { allowRemote, sameOrigin = false, spacing = DEFAULT_LINE_SPACING, theme = 'light' }: { allowRemote: boolean; sameOrigin?: boolean; spacing?: number; theme?: ThemeBase },
+): { sandbox: string; srcDoc: string } {
   const dark = theme === 'dark'
   const unpinned = nestsAdaptive(source) ? adaptiveEmail(source) : source
   const html = theme !== 'light' && !designsForDark(unpinned) && !designedForLight(unpinned) ? adaptiveEmail(unpinned) : unpinned
@@ -1217,12 +1202,10 @@ function frameHtml(source: string, allowRemote: boolean, spacing = DEFAULT_LINE_
   const ownDark = theme !== 'light' && designsForDark(html)
   // A stylesheet link holds back painting of everything after it until it loads, so a slow
   // font host left the whole message blank. Placed last, the text paints and restyles later.
-  const stylesheets: string[] = []
-  const content = html.replace(/<link\b[^>]*\brel\s*=\s*["']?stylesheet["']?[^>]*>/gi, tag => {
-    stylesheets.push(tag)
-    return ''
-  })
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${csp}${readerTheme(spacing, dark, ownDark)}<base target="_blank"></head><body><div class="nc-paper">${ownLinkTargets(stripOwnPixel(pinColorScheme(content, theme !== 'light')))}</div>${stylesheets.join('')}</body>`
+  const { html: content, stylesheets } = takeLinkElements(html)
+  const links = ownLinkTargets(stripOwnPixel(pinColorScheme(content, theme !== 'light')), window.location)
+  const srcDoc = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="x-dns-prefetch-control" content="off"><meta name="viewport" content="width=device-width, initial-scale=1">${csp}${readerTheme(spacing, dark, ownDark)}<base target="_blank"></head><body><div class="nc-paper">${links.html}</div>${stylesheets.join('')}</body>`
+  return { sandbox: frameSandbox({ sameOrigin, opensHere: links.opensHere }), srcDoc }
 }
 
 const fullFrom = (email: InboundEmail): string => headerValue(email, 'from') || email.from
@@ -8506,15 +8489,14 @@ export default function DevMailPage() {
           <LoadingFrame
             key={`${message.id}:${showRemote}`}
             className={styles.threadFrame}
-            sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation"
-            srcDoc={frameHtml(bodyHtml, showRemote, readerSpacing, resolvedTheme)}
+            {...mailFrame(bodyHtml, { allowRemote: showRemote, sameOrigin: true, spacing: readerSpacing, theme: resolvedTheme })}
             title="Email content"
             onLoad={event => fitFrame(event.currentTarget)}
           />
         </>
       )
     }
-    return <LoadingFrame key={`${message.id}:${showRemote}`} fill className={styles.readerFrame} sandbox="allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation" srcDoc={frameHtml(bodyHtml, showRemote, readerSpacing, resolvedTheme)} title="Email content" />
+    return <LoadingFrame key={`${message.id}:${showRemote}`} fill className={styles.readerFrame} {...mailFrame(bodyHtml, { allowRemote: showRemote, spacing: readerSpacing, theme: resolvedTheme })} title="Email content" />
   }
 
   // One message open at a time — opening another collapses the rest.
@@ -8558,8 +8540,7 @@ export default function DevMailPage() {
         <LoadingFrame
           key={sent.id}
           className={styles.threadFrame}
-          sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation"
-          srcDoc={frameHtml(resolveInlineImages(healGooglePrivateImages(split.tail ? foldQuote(split.head, split.tail) : detail.html, CLIENT_BRAND.markUrl), detail.inlineImages, window.location.origin), true, readerSpacing, resolvedTheme)}
+          {...mailFrame(resolveInlineImages(healGooglePrivateImages(split.tail ? foldQuote(split.head, split.tail) : detail.html, CLIENT_BRAND.markUrl), detail.inlineImages, window.location.origin), { allowRemote: true, sameOrigin: true, spacing: readerSpacing, theme: resolvedTheme })}
           title="Sent email"
           onLoad={event => fitFrame(event.currentTarget)}
         />
@@ -9994,7 +9975,7 @@ export default function DevMailPage() {
                 <BodySkeleton />
               )
             ) : selectedDetail.html ? (
-              <LoadingFrame key={selectedSent?.id} fill className={styles.readerFrame} sandbox="allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation" srcDoc={frameHtml(resolveInlineImages(selectedDetail.html, selectedDetail.inlineImages, window.location.origin), true, readerSpacing, resolvedTheme)} title="Email content" />
+              <LoadingFrame key={selectedSent?.id} fill className={styles.readerFrame} {...mailFrame(resolveInlineImages(selectedDetail.html, selectedDetail.inlineImages, window.location.origin), { allowRemote: true, spacing: readerSpacing, theme: resolvedTheme })} title="Email content" />
             ) : selectedDetail.text ? (
               <pre className={styles.readerText}>{selectedDetail.text}</pre>
             ) : (
@@ -10404,7 +10385,7 @@ export default function DevMailPage() {
                 Remove
               </button>
             </summary>
-            <iframe className={styles.composeQuoteFrame} sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" srcDoc={frameHtml(resolveInlineImages(compose.quoteHtml, compose.quoteImages, window.location.origin), true, readerSpacing, resolvedTheme)} title="Quoted message" />
+            <iframe className={styles.composeQuoteFrame} {...mailFrame(resolveInlineImages(compose.quoteHtml, compose.quoteImages, window.location.origin), { allowRemote: true, spacing: readerSpacing, theme: resolvedTheme })} sandbox={frameSandbox({ sameOrigin: true, opensHere: false })} title="Quoted message" />
           </details>
         )}
         {/* The signature is appended on send, so show it here rather than leaving the
