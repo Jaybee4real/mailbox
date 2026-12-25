@@ -30,6 +30,7 @@ const noIndexHeaders = [
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  images: { unoptimized: true },
   env: {
     // Captured at build time. On Vercel this is the last successful build's
     // ISO timestamp; locally it's the time `next build` ran.
