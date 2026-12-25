@@ -138,6 +138,14 @@ export function htmlToPlainText(html: string): string {
     .trim()
 }
 
+export type DraftBody = { bodyHtml?: string; markdown?: string; htmlSource?: string }
+
+/** The words of an unfinished message on one line, from whichever form it was written in. */
+export const draftText = (body: DraftBody) =>
+  ((body.bodyHtml ?? '').trim() ? htmlToPlainText(body.bodyHtml!) : (body.markdown ?? '').trim() || htmlToPlainText(body.htmlSource ?? ''))
+    .replace(/\s+/g, ' ')
+    .trim()
+
 const SAFE_SCHEME = /^(https?:|mailto:|tel:)/i
 
 /**

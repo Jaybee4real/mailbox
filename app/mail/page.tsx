@@ -14,7 +14,7 @@ import { subscribePush, unsubscribePush, useInstall, useNotifications } from './
 import { InstallGuide } from './InstallGuide'
 import RichEditor from './RichEditor'
 import type { Editor } from '@tiptap/react'
-import { inlineEmailStyles, htmlToPlainText, dropUnreachableImages, keepBlankLines, keepSpaces, outlookSafeImages, stripOwnPixel, healGooglePrivateImages } from '@/lib/email-html'
+import { draftText, inlineEmailStyles, htmlToPlainText, dropUnreachableImages, keepBlankLines, keepSpaces, outlookSafeImages, stripOwnPixel, healGooglePrivateImages } from '@/lib/email-html'
 import { adaptiveEmail, designedForLight, designsForDark, nestsAdaptive, pinColorScheme } from '@/lib/color-scheme'
 import { BUILTIN_FONTS, DEFAULT_LINE_SPACING, EMPTY_FONT, FONT_SIZES, LINE_SPACINGS, fontFaceCss, fontStack, lineSpacingOf, type BaseFont, type CustomFont, paragraphGap } from '@/lib/fonts'
 import MailSelect, { GLYPH } from './MailSelect'
@@ -461,9 +461,16 @@ type InlinePart = { filename: string; key: string; size: number; contentType?: s
 type ReplyMode = 'write' | 'preview' | 'plain' | 'html' | 'raw'
 
 type SavedAttachment = { filename: string; url: string; key?: string; size: number }
-type Draft = { id: string; savedAt: string; data: ComposeData & { attachments?: SavedAttachment[] }; mailbox?: string }
+type Draft = {
+  id: string
+  savedAt: string
+  data: ComposeData & { attachments?: SavedAttachment[] }
+  mailbox?: string
+  /** Set on a draft that came with the list: its words only, the body still on the server. */
+  preview?: string
+}
 
-const draftText = (data: ComposeData) => ((data.bodyHtml ?? '').trim() ? htmlToPlainText(data.bodyHtml) : (data.markdown ?? '').trim() || htmlToPlainText(data.htmlSource ?? '')).replace(/\s+/g, ' ').trim()
+const wordsOf = (draft: Draft) => draft.preview ?? draftText(draft.data)
 
 const EMPTY_CAMPAIGN: Campaign = {
   kind: '',
@@ -1397,15 +1404,29 @@ function shareLinkText(entry: Attachment): string {
 
 type StashHeaders = Record<string, string>
 
-async function fetchStash(kind: 'draft' | 'template', headers: StashHeaders, mailbox?: string): Promise<Array<{ id: string; data: unknown; updatedAt: string; mailbox?: string }>> {
+type StashItem = { id: string; data: unknown; updatedAt: string; mailbox?: string; preview?: string }
+
+async function fetchStash(kind: 'draft' | 'template', headers: StashHeaders, mailbox?: string): Promise<StashItem[]> {
   try {
-    const response = await fetch(`/api/mail/stash?kind=${kind}${mailbox ? `&mailbox=${encodeURIComponent(mailbox)}` : ''}`, { headers })
+    const response = await fetch(`/api/mail/stash?kind=${kind}${kind === 'draft' ? '&view=list' : ''}${mailbox ? `&mailbox=${encodeURIComponent(mailbox)}` : ''}`, { headers })
     const data = await response.json()
     return data.ok ? data.items : []
   } catch {
     return []
   }
 }
+
+async function fetchDraft(id: string, headers: StashHeaders): Promise<Draft | null> {
+  try {
+    const response = await fetch(`/api/mail/stash?kind=draft&id=${encodeURIComponent(id)}`, { headers })
+    const data = await response.json()
+    return data.ok ? toDraft(data.item) : null
+  } catch {
+    return null
+  }
+}
+
+const toDraft = (item: StashItem): Draft => ({ id: item.id, savedAt: item.updatedAt, data: normaliseDraft(item.data), mailbox: item.mailbox, preview: item.preview })
 
 function putStash(kind: 'draft' | 'template', id: string, data: unknown, headers: StashHeaders, mailbox?: string): Promise<boolean> {
   return fetch('/api/mail/stash', { method: 'PUT', headers, body: JSON.stringify({ kind, id, data, mailbox }) })
@@ -2264,7 +2285,7 @@ export default function DevMailPage() {
     let live = true
     fetchStash('draft', apiHeaders(), mailboxAll && mailbox !== 'all' ? mailbox : undefined).then(items => {
       if (!live) return
-      setDrafts(items.map(item => ({ id: item.id, savedAt: item.updatedAt, data: normaliseDraft(item.data), mailbox: item.mailbox })))
+      setDrafts(items.map(toDraft))
     })
     return () => {
       live = false
@@ -4498,13 +4519,13 @@ export default function DevMailPage() {
     if (folder === 'drafts') {
       const showMailbox = mailboxAll && mailbox === 'all' && mailboxes.length > 1
       return drafts
-        .filter(entry => matches(`${entry.data.subject} ${entry.data.to.join(' ')} ${draftText(entry.data)}`))
+        .filter(entry => matches(`${entry.data.subject} ${entry.data.to.join(' ')} ${wordsOf(entry)}`))
         .map(entry => ({
           id: entry.id,
           kind: 'draft' as const,
           primary: entry.data.to.length ? <PeopleNames people={entry.data.to} names={knownNames} preferNames={showNames} /> : '(no recipients)',
           subject: entry.data.subject || '(no subject)',
-          snippet: [showMailbox && entry.mailbox ? mailboxes.find(option => option.address.toLowerCase() === entry.mailbox)?.name ?? entry.mailbox : '', draftText(entry.data).slice(0, 120)].filter(Boolean).join(' · '),
+          snippet: [showMailbox && entry.mailbox ? mailboxes.find(option => option.address.toLowerCase() === entry.mailbox)?.name ?? entry.mailbox : '', wordsOf(entry).slice(0, 120)].filter(Boolean).join(' · '),
           time: formatRelative(entry.savedAt, now),
           unread: false,
           starred: false,
@@ -5810,13 +5831,39 @@ export default function DevMailPage() {
     void removed.then(() => releaseOutgoingFiles(keys, apiHeaders()))
   }
 
-  const openDraft = (id: string) => {
-    cancelThreadOpen()
-    const draft = drafts.find(entry => entry.id === id)
-    if (!draft) return
+  const showDraft = (draft: Draft) => {
     const { attachments: savedFiles, ...data } = draft.data
     openCompose(data, draft.id)
     if (savedFiles?.length) setAttachments(savedFiles.map(entry => ({ ...entry, uid: uid() })))
+  }
+
+  const [fetchedDraft, setFetchedDraft] = useState<Draft | null>(null)
+  const showFetchedDraft = useEffectEvent((draft: Draft) => {
+    setFetchedDraft(null)
+    setDrafts(current => current.map(entry => (entry.id === draft.id && entry.preview !== undefined ? draft : entry)))
+    showDraft(draft)
+  })
+  useEffect(() => {
+    if (fetchedDraft) showFetchedDraft(fetchedDraft)
+  }, [fetchedDraft])
+
+  const openDraft = async (id: string) => {
+    cancelThreadOpen()
+    const listed = drafts.find(entry => entry.id === id)
+    if (!listed) return
+    if (listed.preview === undefined) {
+      showDraft(listed)
+      return
+    }
+    const seq = openSeq.current
+    const draft = await fetchDraft(id, apiHeaders())
+    if (seq !== openSeq.current) return
+    if (draft) {
+      setFetchedDraft(draft)
+      return
+    }
+    setSentFlash('That draft could not be opened. Try again.')
+    window.setTimeout(() => setSentFlash(''), 2500)
   }
 
   const deleteDraft = (id: string) => {
@@ -11315,7 +11362,7 @@ export default function DevMailPage() {
                   // opens the message the reader just archived.
                   if (swipeRef.current?.moved) return
                   if (item.kind === 'draft') {
-                    openDraft(item.id)
+                    void openDraft(item.id)
                   } else if (item.kind === 'inbound') {
                     if ('threadId' in item && item.threadId) void openThread(item.threadId, item.id, item.unread)
                     else openInbound(item.id)

@@ -8,14 +8,14 @@ import { ADDRESS_ALIASES, MAIL_SEATS, type MailRole } from './brand'
  * supplied by the app rather than `now()`.
  */
 
-import { stripCidPlaceholders } from './email-html'
+import { draftText, stripCidPlaceholders, type DraftBody } from './email-html'
 import { createHash, randomBytes } from 'node:crypto'
 import { hashPassword } from './password'
 import { duration, type ParsedQuery } from '@/app/mail/search'
 import { turso, tursoBatch, tursoQuery } from './turso'
 import { bodyCacheEnabled, bodyCacheFull, cachedBody, isBodyCached, storeBody } from './body-cache'
 import { FRESH_JOIN_DAYS, earlierConversation, freshJoins, referencedIds, sesLocalPart, sesMessageId, subjectKey, threadIdFor } from './threads'
-import { advancedFilters, inboxFiltersSql, listShowSql, normalizeInboxFilters, prioritySenders, prioritySql, type InboxFilter, type ListShow } from './inbox-filters'
+import { advancedFilters, inboxFiltersSql, listShowSql, normalizeInboxFilters, prioritySenderThreads, prioritySenders, prioritySql, type InboxFilter, type ListShow } from './inbox-filters'
 import { impersonationReasons, judgeMessage, raiseRisk, senderDomainOf, type Risk, type RiskJudgement, type RiskSignals, type SenderStanding } from './risk'
 import type { ShareAccess, ShareSettings } from './share-policy'
 import { velaApiBase, velaApiKey } from './vela-config'
@@ -511,6 +511,8 @@ export function ensureMailSchema(): Promise<void> {
         'CREATE INDEX IF NOT EXISTS mail_inbox_thread_state_idx ON mail_inbox (thread_id, lower(owner), read, archived, trashed, spam, from_addr, owner)',
         `CREATE INDEX IF NOT EXISTS mail_inbox_reply_local_thread_idx ON mail_inbox (${REPLY_LOCAL_PART}, lower(owner), thread_id, owner, thread_meta)`,
         'CREATE INDEX IF NOT EXISTS mail_sent_list_full_idx ON mail_sent (created_at DESC, id, from_addr, to_addrs, cc, bcc, reply_to, subject, last_event, provider_id, attachments)',
+        'CREATE INDEX IF NOT EXISTS mail_threads_newest_idx ON mail_threads (latest_at DESC, thread_id DESC)',
+        'CREATE INDEX IF NOT EXISTS mail_threads_thread_idx ON mail_threads (thread_id, first_at)',
         'CREATE INDEX IF NOT EXISTS mail_threads_state_idx ON mail_threads (owner, latest_at DESC, thread_id DESC, inbox_count, unread_count, starred_count, archived_count, trashed_count, spam_count, snoozed_until)',
       ]) {
         await sqlRaw(statement).catch(() => {})
@@ -566,11 +568,11 @@ async function earliestFrom(domain: string): Promise<string | null> {
   const match = domain.includes('@')
     ? { sql: '(lower(from_addr) = ? OR lower(from_addr) LIKE ?)', args: [domain.toLowerCase(), `%<${domain.toLowerCase()}>`] }
     : domainMatch(domain)
-  // Both halves read only their index. A plain MIN(received_at) opens every message, body and all, until one matches.
+  // The search index names the few messages that mention the domain, so only those rows are opened.
   const rows = await tagged(db(), `
     SELECT received_at AS first FROM mail_inbox INDEXED BY mail_inbox_received_idx
-    WHERE rowid IN (SELECT rowid FROM mail_inbox INDEXED BY mail_inbox_thread_state_idx WHERE ${match.sql})
-    ORDER BY received_at LIMIT 1`, match.args)
+    WHERE rowid IN (SELECT rowid FROM mail_inbox_fts WHERE mail_inbox_fts MATCH ?) AND ${match.sql}
+    ORDER BY received_at LIMIT 1`, [`from_addr : "${domain.replace(/"/g, '""')}"`, ...match.args])
   return rows[0]?.first == null ? null : String(rows[0].first)
 }
 
@@ -1332,6 +1334,98 @@ export type ThreadFolder = 'inbox' | 'archive' | 'trash' | 'starred' | 'snoozed'
 /** The newest conversations in a folder: one row each, already summarised. */
 export type ThreadPage = { rows: ThreadRow[]; nextCursor: string | null }
 
+type SqlPart = { sql: string; args: unknown[] }
+type SharedThreadQuery = {
+  folder: ThreadFolder
+  predicate: string
+  folderArgs: string[]
+  outer: string
+  outerArgs: string[]
+  filterSql: SqlPart | null
+}
+
+/**
+ * One conversation per row across every mailbox, summed from its per-owner rows. SQLite fills a
+ * bare column from the row that matched the MAX only while that is the one aggregate of its kind
+ * in the select, so the earliest date is read apart from it.
+ */
+function sharedThreads(query: SharedThreadQuery, only: SqlPart | null, limit: number): Promise<Record<string, unknown>[]> {
+  return tagged(db(), `
+    SELECT page.*, (SELECT MIN(first_at) FROM mail_threads f WHERE f.thread_id = page.thread_id) AS first_at, (
+      SELECT COUNT(DISTINCT CASE WHEN instr(m.id, '~') > 0 THEN substr(m.id, 1, instr(m.id, '~') - 1) ELSE m.id END)
+      FROM mail_inbox m WHERE m.thread_id = page.thread_id
+    ) AS message_count FROM (
+    SELECT * FROM (
+      SELECT thread_id, subject, MAX(latest_at) AS latest_at, latest_id,
+        SUM(count) AS count, SUM(unread_count) AS unread_count, SUM(starred_count) AS starred_count,
+        SUM(inbox_count) AS inbox_count, SUM(archived_count) AS archived_count,
+        SUM(trashed_count) AS trashed_count, SUM(spam_count) AS spam_count, SUM(attach_count) AS attach_count,
+        senders, snippet, labels, snoozed_until, addressed, risk
+      FROM mail_threads
+      ${only ? `WHERE thread_id IN (${only.sql})` : ''}
+      GROUP BY thread_id
+      HAVING ${query.predicate}
+    ) t${query.outer ? ` WHERE ${query.outer}` : ''}
+    ORDER BY latest_at DESC, thread_id DESC LIMIT ?
+    ) page
+    ORDER BY latest_at DESC, thread_id DESC`,
+    [...(only?.args ?? []), ...query.folderArgs, ...query.outerArgs, limit])
+}
+
+/** Only a conversation with at least one row that belongs in the folder can add up to one that does. */
+function sharedCandidates({ folder, folderArgs, filterSql }: SharedThreadQuery): SqlPart | null {
+  if (folder === 'priority') return prioritySenderThreads(prioritySenders())
+  if (folder === 'filtered') return filterSql && { sql: `SELECT t.thread_id FROM mail_threads t WHERE ${filterSql.sql}`, args: filterSql.args }
+  const holds = {
+    archive: 'archived_count > 0',
+    trash: 'trashed_count > 0',
+    starred: 'starred_count > 0',
+    spam: 'spam_count > 0',
+    snoozed: 'snoozed_until > ?',
+    inbox: 'inbox_count > 0',
+  }[folder]
+  return { sql: `SELECT thread_id FROM mail_threads WHERE ${holds}`, args: folder === 'snoozed' ? folderArgs : [] }
+}
+
+const NEWEST_WALKS = 2
+
+/**
+ * The Inbox of every mailbox, read from the newest conversation down. Nearly every conversation is
+ * in it, so grouping them all to show the first few hundred reads the whole table. A filter that
+ * leaves the first stretches nearly empty falls back to exactly that.
+ */
+async function newestSharedThreads(
+  query: SharedThreadQuery,
+  after: { receivedAt: string; id: string } | null,
+  limit: number,
+): Promise<Record<string, unknown>[]> {
+  const found: Record<string, unknown>[] = []
+  let from = after
+  for (let walk = 0, stretch = limit * 3; walk < NEWEST_WALKS; walk++, stretch *= 4) {
+    const newest = await tagged(db(), `
+      SELECT thread_id, latest_at FROM mail_threads
+      ${from ? 'WHERE (latest_at, thread_id) < (?, ?)' : ''}
+      ORDER BY latest_at DESC, thread_id DESC LIMIT ?`,
+      [...(from ? [from.receivedAt, from.id] : []), stretch])
+    const ids = [...new Set(newest.map(row => String(row.thread_id)))]
+    found.push(...await sharedThreads(below(query, from), { sql: 'SELECT value FROM json_each(?)', args: [JSON.stringify(ids)] }, limit - found.length))
+    const last = newest.at(-1)
+    if (found.length >= limit || newest.length < stretch || !last) return found
+    from = { receivedAt: String(last.latest_at), id: String(last.thread_id) }
+  }
+  return [...found, ...await sharedThreads(below(query, from), null, limit - found.length)]
+}
+
+/** A later stretch meets older rows of conversations an earlier one already returned. */
+function below(query: SharedThreadQuery, from: { receivedAt: string; id: string } | null): SharedThreadQuery {
+  if (!from) return query
+  return {
+    ...query,
+    outer: [query.outer, '(latest_at, thread_id) < (?, ?)'].filter(Boolean).join(' AND '),
+    outerArgs: [...query.outerArgs, from.receivedAt, from.id],
+  }
+}
+
 export async function listThreads(
   ownerRaw: string | null,
   folder: ThreadFolder,
@@ -1361,31 +1455,10 @@ export async function listThreads(
   const cursor = decodeCursor(cursorRaw)
   const cursorClause = cursor ? '(latest_at < ? OR (latest_at = ? AND thread_id < ?))' : ''
   const cursorArgs = cursor ? [cursor.receivedAt, cursor.receivedAt, cursor.id] : []
-  // Thread rows are materialised per owner, so reading every account has to fold the same
-  // conversation back together. SQLite fills a bare column from whichever row matched the
-  // MAX in the same select, which is how subject, snippet and senders come from the latest
-  // message rather than an arbitrary one.
   const outer = [filterClause, listShowSql(show), cursorClause].filter(Boolean).join(' AND ')
+  const everyMailbox = { folder, predicate, folderArgs, outer, outerArgs: [...filterArgs, ...cursorArgs], filterSql }
   const rows = owner === null
-    ? await tagged(db(), `
-        SELECT page.*, (
-          SELECT COUNT(DISTINCT CASE WHEN instr(m.id, '~') > 0 THEN substr(m.id, 1, instr(m.id, '~') - 1) ELSE m.id END)
-          FROM mail_inbox m WHERE m.thread_id = page.thread_id
-        ) AS message_count FROM (
-        SELECT * FROM (
-          SELECT thread_id, subject, MIN(first_at) AS first_at, MAX(latest_at) AS latest_at, latest_id,
-            SUM(count) AS count, SUM(unread_count) AS unread_count, SUM(starred_count) AS starred_count,
-            SUM(inbox_count) AS inbox_count, SUM(archived_count) AS archived_count,
-            SUM(trashed_count) AS trashed_count, SUM(spam_count) AS spam_count, SUM(attach_count) AS attach_count,
-            senders, snippet, labels, snoozed_until, addressed, risk
-          FROM mail_threads
-          GROUP BY thread_id
-          HAVING ${predicate}
-        ) t${outer ? ` WHERE ${outer}` : ''}
-        ORDER BY latest_at DESC, thread_id DESC LIMIT ?
-        ) page
-        ORDER BY latest_at DESC, thread_id DESC`,
-        [...folderArgs, ...filterArgs, ...cursorArgs, limit])
+    ? await (folder === 'inbox' ? newestSharedThreads(everyMailbox, cursor, limit) : sharedThreads(everyMailbox, sharedCandidates(everyMailbox), limit))
     : await tagged(db(), `
         SELECT thread_id, subject, first_at, latest_at, latest_id, count, unread_count, starred_count,
           inbox_count, archived_count, trashed_count, spam_count, attach_count, senders, snippet, labels, snoozed_until, addressed, risk
@@ -1453,9 +1526,10 @@ export async function countFilteredThreads(
     ? await tagged(db(), `
         SELECT ${tally} FROM (
           SELECT thread_id, SUM(unread_count) AS unread_count, SUM(inbox_count) AS inbox_count, snoozed_until, senders, subject, snippet, MAX(latest_at)
-          FROM mail_threads GROUP BY thread_id HAVING ${inbox}
+          FROM mail_threads WHERE thread_id IN (SELECT t.thread_id FROM mail_threads t WHERE ${filterSql.sql})
+          GROUP BY thread_id HAVING ${inbox}
         ) t WHERE ${filterSql.sql}`,
-        [...quietArgs, ...quietArgs, nowIso, ...filterSql.args])
+        [...quietArgs, ...quietArgs, ...filterSql.args, nowIso, ...filterSql.args])
     : await tagged(db(), `
         SELECT ${tally}
         FROM mail_threads t WHERE owner = ? AND ${inbox} AND ${filterSql.sql}`,
@@ -2037,20 +2111,31 @@ export async function trustSenderOf(id: string): Promise<string[]> {
   return ids
 }
 
-export async function setInboundFlags(id: string, flags: InboundFlags): Promise<void> {
+const INBOUND_FLAGS = ['read', 'starred', 'archived', 'trashed'] as const
+
+/** Flags several messages at once: one write, then one refresh for each conversation they touch. */
+export async function setInboundFlags(ids: string[], flags: InboundFlags): Promise<void> {
+  const changed = INBOUND_FLAGS.filter(flag => flags[flag] !== undefined)
+  if (!ids.length || !changed.length) return
   const sql = db()
-  if (flags.read !== undefined) await sql`UPDATE mail_inbox SET read = ${flags.read} WHERE id = ${id}`
-  if (flags.starred !== undefined) await sql`UPDATE mail_inbox SET starred = ${flags.starred} WHERE id = ${id}`
-  if (flags.archived !== undefined) await sql`UPDATE mail_inbox SET archived = ${flags.archived} WHERE id = ${id}`
-  if (flags.trashed !== undefined) await sql`UPDATE mail_inbox SET trashed = ${flags.trashed} WHERE id = ${id}`
-  const owned = await sql`SELECT owner, from_addr FROM mail_inbox WHERE id = ${id}`
-  // Binning a sender's mail counts against them; it is the commonest way a reader says
-  // "not this one" without ever pressing a button marked spam.
-  if (flags.trashed === true && owned[0]?.owner) {
-    await noteSender(String(owned[0].owner), senderDomainOf(String(owned[0].from_addr ?? '')), 'trashed').catch(() => {})
+  const listed = JSON.stringify(ids)
+  await tagged(sql, `
+    UPDATE mail_inbox SET ${changed.map(flag => `${flag} = ?`).join(', ')}
+    WHERE id IN (SELECT value FROM json_each(?))`, [...changed.map(flag => flags[flag]), listed])
+  const rows = await sql`SELECT id, owner, from_addr, thread_id FROM mail_inbox WHERE id IN (SELECT value FROM json_each(${listed}))`
+  const refreshed = new Set<string>()
+  for (const row of rows) {
+    // Binning a sender's mail counts against them; it is the commonest way a reader says
+    // "not this one" without ever pressing a button marked spam.
+    if (flags.trashed === true && row.owner) {
+      await noteSender(String(row.owner), senderDomainOf(String(row.from_addr ?? '')), 'trashed').catch(() => {})
+    }
+    const conversation = row.thread_id == null ? String(row.id) : `${String(row.owner).toLowerCase()} ${row.thread_id}`
+    if (refreshed.has(conversation)) continue
+    refreshed.add(conversation)
+    await rethreadAfterChange(String(row.id))
   }
-  await invalidateCounts(owned[0]?.owner == null ? null : String(owned[0].owner))
-  await rethreadAfterChange(id)
+  for (const owner of new Set(rows.map(row => (row.owner == null ? null : String(row.owner).toLowerCase())))) await invalidateCounts(owner)
 }
 
 /**
@@ -2069,7 +2154,7 @@ export async function setInboundFlagsForThread(
   const rows = await sql`
     SELECT id FROM mail_inbox WHERE lower(owner) = ${owner} AND thread_id = ${threadId}`
   const ids = rows.map(row => String(row.id))
-  for (const id of ids) await setInboundFlags(id, flags)
+  await setInboundFlags(ids, flags)
   return ids
 }
 
@@ -2088,12 +2173,12 @@ export async function setThreadSnooze(
   const owner = ownerRaw.toLowerCase()
   const rows = await sql`
     SELECT id FROM mail_inbox WHERE lower(owner) = ${owner} AND thread_id = ${threadId}`
-  for (const row of rows) {
-    await sql`UPDATE mail_inbox SET snoozed_until = ${until} WHERE id = ${String(row.id)}`
-  }
+  await sql`
+    UPDATE mail_inbox SET snoozed_until = ${until}
+    WHERE lower(owner) = ${owner} AND thread_id = ${threadId} AND snoozed_until IS NOT ${until}`
   await sql`
     UPDATE mail_threads SET snoozed_until = ${until}
-    WHERE owner = ${owner} AND thread_id = ${threadId}`
+    WHERE owner = ${owner} AND thread_id = ${threadId} AND snoozed_until IS NOT ${until}`
   await invalidateCounts(owner)
   return rows.length
 }
@@ -3399,21 +3484,42 @@ export async function readDraftsFor(mailboxes: string[]): Promise<Array<StashIte
   if (!mailboxes.length) return []
   await ensureMailSchema()
   await moveDraftsToMailboxes()
-  const sql = db()
-  const wanted = new Set(mailboxes.map(entry => entry.toLowerCase()))
-  const rows = await sql`
-    SELECT owner, id, data, updated_at FROM mail_stash
-    WHERE kind = 'draft'
-    ORDER BY updated_at DESC`
-  return rows
-    .filter(row => wanted.has(String(row.owner)))
-    .map(row => ({
-      id: String(row.id),
-      mailbox: String(row.owner),
-      data: parseJson<unknown>(row.data, null),
-      updatedAt: isoOrNull(row.updated_at) ?? new Date(0).toISOString(),
-    }))
+  return (await draftRows(mailboxes, 'data')).map(toDraft)
 }
+
+/** Drafts for a list: everything but the bodies, whose words arrive as one line of `preview`. */
+export async function listDraftsFor(mailboxes: string[]): Promise<Array<StashItem & { mailbox: string; preview: string }>> {
+  if (!mailboxes.length) return []
+  await ensureMailSchema()
+  await moveDraftsToMailboxes()
+  return (await draftRows(mailboxes, `json_remove(data, '$.quoteHtml', '$.quoteImages') AS data`)).map(row => {
+    const draft = toDraft(row)
+    const { bodyHtml, markdown, htmlSource, ...listed } = (draft.data ?? {}) as DraftBody & Record<string, unknown>
+    return { ...draft, data: listed, preview: draftText({ bodyHtml, markdown, htmlSource }) }
+  })
+}
+
+export async function readDraft(mailboxes: string[], id: string): Promise<(StashItem & { mailbox: string }) | null> {
+  if (!mailboxes.length) return null
+  await ensureMailSchema()
+  await moveDraftsToMailboxes()
+  const rows = await draftRows(mailboxes, 'data', id)
+  return rows[0] ? toDraft(rows[0]) : null
+}
+
+function draftRows(mailboxes: string[], data: string, id?: string): Promise<Record<string, unknown>[]> {
+  return sqlRaw(`
+    SELECT owner, id, ${data}, updated_at FROM mail_stash
+    WHERE kind = 'draft' AND owner IN (SELECT value FROM json_each(?)) ${id === undefined ? '' : 'AND id = ?'}
+    ORDER BY updated_at DESC`, [JSON.stringify(mailboxes.map(entry => entry.toLowerCase())), ...(id === undefined ? [] : [id])])
+}
+
+const toDraft = (row: Record<string, unknown>) => ({
+  id: String(row.id),
+  mailbox: String(row.owner),
+  data: parseJson<unknown>(row.data, null),
+  updatedAt: isoOrNull(row.updated_at) ?? new Date(0).toISOString(),
+})
 
 export async function readDraftData(mailboxes: string[], id: string): Promise<unknown[]> {
   if (!mailboxes.length) return []

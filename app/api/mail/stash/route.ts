@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { mailAuthGuard, resolveAccount } from '@/lib/dev-auth'
-import { deleteDraftIn, deleteStash, listAccounts, outgoingKeysInUse, readDraftData, readDraftsFor, readStash, upsertStash } from '@/lib/mailbox'
+import { deleteDraftIn, deleteStash, listAccounts, listDraftsFor, outgoingKeysInUse, readDraft, readDraftData, readDraftsFor, readStash, upsertStash } from '@/lib/mailbox'
 import { outgoingKeysIn, releaseOutgoing } from '@/lib/outgoing'
 import { deleteObject } from '@/lib/r2'
 import { readsAllInboxes } from '@/lib/scope'
@@ -51,7 +51,12 @@ export async function GET(req: Request) {
     const scope = await draftMailboxes(req)
     const requested = params.get('mailbox')
     const mailboxes = !requested || requested === 'all' ? scope.openable : [pickMailbox(requested, scope)].filter((entry): entry is string => Boolean(entry))
-    return NextResponse.json({ ok: true, items: await readDraftsFor(mailboxes) })
+    const id = params.get('id')
+    if (id) {
+      const draft = await readDraft(mailboxes, id)
+      return draft ? NextResponse.json({ ok: true, item: draft }) : NextResponse.json({ ok: false, error: 'That draft no longer exists' }, { status: 404 })
+    }
+    return NextResponse.json({ ok: true, items: params.get('view') === 'list' ? await listDraftsFor(mailboxes) : await readDraftsFor(mailboxes) })
   }
   const items = await readStash(await ownerOf(req), kind)
   return NextResponse.json({ ok: true, items })

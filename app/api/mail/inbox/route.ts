@@ -125,7 +125,7 @@ export async function PATCH(req: Request) {
     await Promise.all(ids.map(id => setInboundSpam(id, Boolean(body.spam))))
     return NextResponse.json({ ok: true, ids })
   }
-  await Promise.all(ids.map(id => setInboundFlags(id, flags)))
+  await setInboundFlags(ids, flags)
   return NextResponse.json({ ok: true, ids })
 }
 

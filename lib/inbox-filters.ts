@@ -86,10 +86,12 @@ export function inboxFiltersSql(filters: InboxFilter[]): { sql: string; args: st
   if (!filters.length) return null
   const senderRules: string[] = []
   const senderArgs: string[] = []
+  const senderHints: string[] = []
   const rules: string[] = []
   const args: string[] = []
   for (const filter of filters) {
     const value = likeEscape(filter.value)
+    if (SENDER_KINDS.has(filter.kind)) senderHints.push(`%${likeEscape(JSON.stringify(filter.value).slice(1, -1))}%`)
     if (filter.kind === 'senderPrefix') {
       senderRules.push(`${ADDRESS_SQL} LIKE ? ESCAPE '\\'`)
       senderArgs.push(`${value.toLowerCase()}%`)
@@ -109,11 +111,13 @@ export function inboxFiltersSql(filters: InboxFilter[]): { sql: string; args: st
   }
   const parts = [...rules]
   if (senderRules.length) {
+    // A list of senders that never mentions the value cannot match, and reading the text settles
+    // that for nearly every conversation without parsing its JSON.
     parts.unshift(
-      `(json_array_length(coalesce(t.senders, '[]')) > 0 AND NOT EXISTS (SELECT 1 FROM json_each(coalesce(t.senders, '[]')) WHERE NOT (${senderRules.join(' OR ')})))`,
+      `((${senderHints.map(() => "coalesce(t.senders, '') LIKE ? ESCAPE '\\'").join(' OR ')}) AND json_array_length(coalesce(t.senders, '[]')) > 0 AND NOT EXISTS (SELECT 1 FROM json_each(coalesce(t.senders, '[]')) WHERE NOT (${senderRules.join(' OR ')})))`,
     )
   }
-  return { sql: `(${parts.join(' OR ')})`, args: [...senderArgs, ...args] }
+  return { sql: `(${parts.join(' OR ')})`, args: [...senderHints, ...senderArgs, ...args] }
 }
 
 export function prioritySenders(raw = process.env.MAIL_PRIORITY_SENDERS ?? ''): string[] {
@@ -126,17 +130,29 @@ export function prioritySenders(raw = process.env.MAIL_PRIORITY_SENDERS ?? ''): 
  * long client thread does not count. `ownerColumn` scopes the match when rows are per owner.
  */
 export function prioritySql(senders: string[], ownerColumn: string | null = null): { sql: string; args: string[] } | null {
+  const match = prioritySenderSql(senders)
+  if (!match) return null
+  const owner = ownerColumn ? ` AND lower(m.owner) = ${ownerColumn}` : ''
+  return {
+    sql: `EXISTS (SELECT 1 FROM mail_inbox m WHERE m.thread_id = t.thread_id${owner} AND ${match.sql})`,
+    args: match.args,
+  }
+}
+
+/** Every conversation `prioritySql` could hold for, found from the unread messages themselves. */
+export function prioritySenderThreads(senders: string[]): { sql: string; args: string[] } | null {
+  const match = prioritySenderSql(senders)
+  return match && { sql: `SELECT m.thread_id FROM mail_inbox m INDEXED BY mail_inbox_thread_state_idx WHERE ${match.sql}`, args: match.args }
+}
+
+function prioritySenderSql(senders: string[]): { sql: string; args: string[] } | null {
   if (!senders.length) return null
   const from = addressOf('m.from_addr')
   const rules = senders.map(sender =>
     sender.startsWith('@') ? `${from} LIKE ? ESCAPE '\\' OR ${from} LIKE ? ESCAPE '\\'` : `${from} = ?`)
   const args = senders.flatMap(sender =>
     sender.startsWith('@') ? [`%${likeEscape(sender)}`, `%.${likeEscape(sender.slice(1))}`] : [sender])
-  const owner = ownerColumn ? ` AND lower(m.owner) = ${ownerColumn}` : ''
-  return {
-    sql: `EXISTS (SELECT 1 FROM mail_inbox m WHERE m.thread_id = t.thread_id${owner} AND m.read = 0 AND m.archived = 0 AND m.trashed = 0 AND m.spam = 0 AND (${rules.join(' OR ')}))`,
-    args,
-  }
+  return { sql: `m.read = 0 AND m.archived = 0 AND m.trashed = 0 AND m.spam = 0 AND (${rules.join(' OR ')})`, args }
 }
 
 /** The same rules for one message, for the paths that never reach SQL — a push, say. */
