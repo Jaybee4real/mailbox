@@ -79,6 +79,9 @@ export const newEmailCode = () => String(randomInt(0, 10 ** DIGITS)).padStart(DI
 export const hashEmailCode = (challengeId: string, code: string) =>
   createHash('sha256').update(`${challengeId}:${code.replace(/\s+/g, '')}`).digest('hex')
 
+export const emailCodeMatches = (challengeId: string, code: string, storedHash: string | null): boolean =>
+  Boolean(storedHash) && sameCode(hashEmailCode(challengeId, code), storedHash ?? '')
+
 export const newChallengeId = () => randomBytes(24).toString('base64url')
 
 export const isChallengeId = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9_-]{32}$/.test(value)

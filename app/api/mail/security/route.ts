@@ -12,7 +12,7 @@ import { clientKey, rateLimit } from '@/lib/rate-limit'
 import { sendEmailCode } from '@/lib/signin'
 import { VelaRateLimitError, rateLimitedResponse } from '@/lib/vela'
 import {
-  CHALLENGE_TTL_MS, EMAIL_CODE_TTL_MS, EMAIL_RESEND_MS, MAX_CODE_ATTEMPTS, describeDevice, hashEmailCode, maskEmail,
+  CHALLENGE_TTL_MS, EMAIL_CODE_TTL_MS, EMAIL_RESEND_MS, MAX_CODE_ATTEMPTS, describeDevice, emailCodeMatches, maskEmail,
   newChallengeId, newTotpSecret, otpauthUri, verifyTotp,
 } from '@/lib/two-factor'
 
@@ -112,7 +112,7 @@ export async function POST(req: Request) {
     }
     const used = await reserveChallengeAttempt(challenge.id, MAX_CODE_ATTEMPTS)
     const fresh = challenge.codeSentAt && Date.now() - Date.parse(challenge.codeSentAt) < EMAIL_CODE_TTL_MS
-    if (used === null || !fresh || challenge.codeHash !== hashEmailCode(challenge.id, String(body.code ?? ''))) {
+    if (used === null || !fresh || !emailCodeMatches(challenge.id, String(body.code ?? ''), challenge.codeHash)) {
       if (used === null || used >= MAX_CODE_ATTEMPTS) await deleteLoginChallenge(challenge.id)
       return fail('That code is not right. Check it and try again.')
     }

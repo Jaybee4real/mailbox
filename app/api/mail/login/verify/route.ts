@@ -7,7 +7,7 @@ import { issueMobileSession } from '@/lib/mobile-session'
 import { requestContext, requesterContext, signInBody } from '@/lib/signin'
 import { guardRequest, guardSuccess, rateLimitedResponse } from '@/lib/vela'
 import { nativeClient } from '@/lib/turnstile'
-import { EMAIL_CODE_TTL_MS, MAX_CODE_ATTEMPTS, hashEmailCode, isChallengeId, matchingTotpStep, type SecondFactor } from '@/lib/two-factor'
+import { EMAIL_CODE_TTL_MS, MAX_CODE_ATTEMPTS, emailCodeMatches, isChallengeId, matchingTotpStep, type SecondFactor } from '@/lib/two-factor'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -72,7 +72,7 @@ export async function POST(req: Request) {
     passed = step !== null && (await claimTotpStep(challenge.email, step))
   } else if (method === 'email' && factors.email && challenge.codeHash && challenge.codeSentAt) {
     const fresh = Date.now() - Date.parse(challenge.codeSentAt) < EMAIL_CODE_TTL_MS
-    passed = fresh && challenge.codeHash === hashEmailCode(challenge.id, code)
+    passed = fresh && emailCodeMatches(challenge.id, code, challenge.codeHash)
   }
 
   const context = requestContext(req)
