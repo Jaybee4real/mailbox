@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { NextResponse } from 'next/server'
-import { clientIp } from './client-context'
+import { addressBlock, clientIp } from './client-context'
 import { rateLimitedJson } from './vela'
 
 type Bucket = { count: number; resetAt: number }
@@ -11,8 +11,8 @@ type Bucket = { count: number; resetAt: number }
 const buckets = new Map<string, Bucket>()
 
 export function clientKey(req: Request, scope: string): string {
-  const address = clientIp(req) ?? 'unknown'
-  return `${scope}:${address}`
+  const address = clientIp(req)
+  return `${scope}:${address ? addressBlock(address) : 'unknown'}`
 }
 
 const boundedKey = (key: string) => (key.length > 200 ? createHash('sha256').update(key).digest('hex') : key)
