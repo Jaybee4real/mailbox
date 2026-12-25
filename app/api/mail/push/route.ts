@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { mailAuthGuard, resolveAccount } from '@/lib/dev-auth'
 import { deletePushSubscription, savePushSubscription, type PushSubscriptionRow } from '@/lib/mailbox'
+import { isPublicHttpsUrl } from '@/lib/public-address'
 
 export const runtime = 'nodejs'
 
@@ -26,7 +27,7 @@ export async function POST(req: Request) {
   const endpoint = typeof body.endpoint === 'string' ? body.endpoint : ''
   const p256dh = typeof body.keys?.p256dh === 'string' ? body.keys.p256dh : ''
   const auth = typeof body.keys?.auth === 'string' ? body.keys.auth : ''
-  if (!/^https:\/\//.test(endpoint) || !p256dh || !auth) {
+  if (!isPublicHttpsUrl(endpoint) || !p256dh || !auth) {
     return NextResponse.json({ ok: false, error: 'That is not a push subscription.' }, { status: 400 })
   }
   await savePushSubscription(owner, { endpoint, keys: { p256dh, auth } })
