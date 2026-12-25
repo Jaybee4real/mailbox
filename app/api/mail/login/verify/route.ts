@@ -1,13 +1,13 @@
 import { NextResponse } from 'next/server'
 import { currentFingerprint } from '@/lib/dev-auth'
-import { deleteLoginChallenge, getLoginChallenge, recordSignin, reserveChallengeAttempt, totpSecretFor, twoFactorState, clearPinLock } from '@/lib/mailbox'
-import { clientKey, peekRateLimit, rateLimit } from '@/lib/rate-limit'
+import { claimTotpStep, deleteLoginChallenge, getLoginChallenge, recordSignin, reserveChallengeAttempt, totpSecretFor, twoFactorState, clearPinLock } from '@/lib/mailbox'
+import { clientKey, peekRateLimit, rateLimit, refundRateLimit } from '@/lib/rate-limit'
 import { attachSession, issueSession } from '@/lib/session'
 import { issueMobileSession } from '@/lib/mobile-session'
 import { requestContext, requesterContext, signInBody } from '@/lib/signin'
 import { guardRequest, guardSuccess, rateLimitedResponse } from '@/lib/vela'
 import { nativeClient } from '@/lib/turnstile'
-import { EMAIL_CODE_TTL_MS, MAX_CODE_ATTEMPTS, hashEmailCode, isChallengeId, verifyTotp, type SecondFactor } from '@/lib/two-factor'
+import { EMAIL_CODE_TTL_MS, MAX_CODE_ATTEMPTS, hashEmailCode, isChallengeId, matchingTotpStep, type SecondFactor } from '@/lib/two-factor'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -42,15 +42,23 @@ export async function POST(req: Request) {
     return expired()
   }
   const accountKey = `login-code-account:${challenge.email}`
-  const accountLimited = peekRateLimit(accountKey, WRONG_CODES_PER_ACCOUNT)
-  if (accountLimited) return accountLimited
+  const spent = rateLimit(ipKey, WRONG_CODES_PER_IP, WINDOW_MS) ?? rateLimit(accountKey, WRONG_CODES_PER_ACCOUNT, HOUR_MS)
+  if (spent) return spent
+  const refund = () => {
+    refundRateLimit(ipKey)
+    refundRateLimit(accountKey)
+  }
 
   const requester = requesterContext(req, challenge.email)
   const paused = await guardRequest('verify_code', challenge.email, requester)
-  if (paused) return rateLimitedResponse(paused)
+  if (paused) {
+    refund()
+    return rateLimitedResponse(paused)
+  }
 
   const used = await reserveChallengeAttempt(challenge.id, MAX_CODE_ATTEMPTS)
   if (used === null) {
+    refund()
     await deleteLoginChallenge(challenge.id)
     return expired('Too many wrong codes. Enter your password again.')
   }
@@ -60,7 +68,8 @@ export async function POST(req: Request) {
   let passed = false
   const method: SecondFactor | null = body.method === 'authenticator' || body.method === 'email' ? body.method : null
   if (method === 'authenticator' && factors.authenticator) {
-    passed = verifyTotp((await totpSecretFor(challenge.email, 'active')) ?? '', code)
+    const step = matchingTotpStep((await totpSecretFor(challenge.email, 'active')) ?? '', code)
+    passed = step !== null && (await claimTotpStep(challenge.email, step))
   } else if (method === 'email' && factors.email && challenge.codeHash && challenge.codeSentAt) {
     const fresh = Date.now() - Date.parse(challenge.codeSentAt) < EMAIL_CODE_TTL_MS
     passed = fresh && challenge.codeHash === hashEmailCode(challenge.id, code)
@@ -68,8 +77,6 @@ export async function POST(req: Request) {
 
   const context = requestContext(req)
   if (!passed) {
-    rateLimit(ipKey, WRONG_CODES_PER_IP, WINDOW_MS)
-    rateLimit(accountKey, WRONG_CODES_PER_ACCOUNT, HOUR_MS)
     await recordSignin(challenge.email, { ...context, method, outcome: 'wrong-code' }).catch(() => {})
     if (used >= MAX_CODE_ATTEMPTS) {
       await deleteLoginChallenge(challenge.id)
@@ -78,7 +85,8 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: false, error: 'That code is not right. Check it and try again.' }, { status: 401 })
   }
 
-  await deleteLoginChallenge(challenge.id)
+  refund()
+  if (!(await deleteLoginChallenge(challenge.id))) return expired()
   void guardSuccess('verify_code', challenge.email, requester)
   await recordSignin(challenge.email, { ...context, method, outcome: 'signed-in' }).catch(() => {})
   await clearPinLock(challenge.email).catch(() => {})

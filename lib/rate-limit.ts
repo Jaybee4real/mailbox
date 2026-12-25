@@ -52,6 +52,12 @@ export function rateLimit(rawKey: string, limit: number, windowMs: number): Next
   return bucket.count > limit ? throttled(bucket.resetAt, now) : null
 }
 
+/** Gives back one counted call, for a budget that is charged before the check it guards and only failures should spend. */
+export function refundRateLimit(key: string): void {
+  const bucket = buckets.get(boundedKey(key))
+  if (bucket && bucket.resetAt > Date.now() && bucket.count > 0) bucket.count -= 1
+}
+
 export function clearRateLimit(key: string): void {
   buckets.delete(boundedKey(key))
 }

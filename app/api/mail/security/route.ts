@@ -2,11 +2,12 @@ import { BlockedRecipientsError } from '@/lib/blocked'
 import { NextResponse } from 'next/server'
 import { describeLocation } from '@/lib/client-context'
 import { BRAND } from '@/lib/brand'
-import { mailAuthGuard, resolveAccount, verifyMailAuth } from '@/lib/dev-auth'
+import { mailAuthGuard, resolveAccount } from '@/lib/dev-auth'
 import {
   activateTotp, createLoginChallenge, deleteLoginChallenge, disableTotp, getLoginChallenge, listSignins, reserveChallengeAttempt,
   setEmailCodes, setTotpPending, totpSecretFor, twoFactorState,
 } from '@/lib/mailbox'
+import { confirmOwnPassword } from '@/lib/password-check'
 import { clientKey, rateLimit } from '@/lib/rate-limit'
 import { sendEmailCode } from '@/lib/signin'
 import { VelaRateLimitError, rateLimitedResponse } from '@/lib/vela'
@@ -63,6 +64,10 @@ export async function POST(req: Request) {
   if (!account.email) return fail('Not signed in.', 401)
   const email = account.email
 
+  if ((body.action === 'authenticator-start' || body.action === 'authenticator-confirm') && (await twoFactorState(email)).authenticator) {
+    return fail('An authenticator is already on. Turn it off before setting up another.', 409)
+  }
+
   if (body.action === 'authenticator-start') {
     const secret = newTotpSecret()
     await setTotpPending(email, secret)
@@ -111,14 +116,15 @@ export async function POST(req: Request) {
       if (used === null || used >= MAX_CODE_ATTEMPTS) await deleteLoginChallenge(challenge.id)
       return fail('That code is not right. Check it and try again.')
     }
-    await deleteLoginChallenge(challenge.id)
+    if (!(await deleteLoginChallenge(challenge.id))) return fail('That code has expired. Send a new one.')
     await setEmailCodes(email, true)
     return NextResponse.json({ ok: true })
   }
 
   if (body.action === 'authenticator-off' || body.action === 'email-off') {
     // Someone at an unlocked screen should not be able to remove the lock.
-    const confirmed = await verifyMailAuth(email, String(body.password ?? ''))
+    const confirmed = await confirmOwnPassword(email, String(body.password ?? ''))
+    if (confirmed.limited) return confirmed.limited
     if (!confirmed.ok) return fail('That is not your password.', 403)
     if (account.role === 'admin') {
       const factors = await twoFactorState(email)

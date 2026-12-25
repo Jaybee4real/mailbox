@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server'
-import { mailAuthGuard, resolveAccount, verifyMailAuth } from '@/lib/dev-auth'
+import { mailAuthGuard, resolveAccount } from '@/lib/dev-auth'
 import { clearResetTokens, setAccountPassword } from '@/lib/mailbox'
 import { hashPassword, passwordProblem } from '@/lib/password'
+import { confirmOwnPassword } from '@/lib/password-check'
 import { clientKey, rateLimit } from '@/lib/rate-limit'
 import { attachSession, issueSession, passwordFingerprint } from '@/lib/session'
 import { notifyAccountChange } from '@/lib/signin'
@@ -45,7 +46,8 @@ export async function POST(req: Request) {
 
   // Re-check the current password rather than trusting the session header, so a
   // borrowed unlocked screen cannot be used to take the account over.
-  const confirmed = await verifyMailAuth(account.email, current)
+  const confirmed = await confirmOwnPassword(account.email, current)
+  if (confirmed.limited) return confirmed.limited
   if (!confirmed.ok) {
     return NextResponse.json(
       { ok: false, error: 'That is not your current password.' },

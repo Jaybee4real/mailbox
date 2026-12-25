@@ -59,11 +59,14 @@ const sameCode = (left: string, right: string) =>
   left.length === right.length && timingSafeEqual(Buffer.from(left), Buffer.from(right))
 
 /** One step either side, for a phone clock that has drifted or a code typed as it rolled over. */
-export function verifyTotp(secret: string, code: string, nowMs = Date.now()): boolean {
+export function matchingTotpStep(secret: string, code: string, nowMs = Date.now()): number | null {
   const typed = code.replace(/\s+/g, '')
-  if (!/^\d{6}$/.test(typed) || !secret) return false
-  return [-1, 0, 1].some(step => sameCode(totpAt(secret, nowMs + step * STEP_SECONDS * 1000), typed))
+  if (!/^\d{6}$/.test(typed) || !secret) return null
+  const current = Math.floor(nowMs / 1000 / STEP_SECONDS)
+  return [current - 1, current, current + 1].find(step => sameCode(totpAt(secret, step * STEP_SECONDS * 1000), typed)) ?? null
 }
+
+export const verifyTotp = (secret: string, code: string, nowMs = Date.now()): boolean => matchingTotpStep(secret, code, nowMs) !== null
 
 export function otpauthUri(account: string, issuer: string, secret: string): string {
   const label = encodeURIComponent(`${issuer}:${account}`)

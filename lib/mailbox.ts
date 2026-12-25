@@ -462,6 +462,7 @@ export function ensureMailSchema(): Promise<void> {
       await sqlRaw('ALTER TABLE mail_accounts ADD COLUMN recovery_verified INTEGER NOT NULL DEFAULT 0').catch(() => {})
       await sqlRaw('ALTER TABLE mail_accounts ADD COLUMN totp_secret TEXT').catch(() => {})
       await sqlRaw('ALTER TABLE mail_accounts ADD COLUMN totp_pending TEXT').catch(() => {})
+      await sqlRaw('ALTER TABLE mail_accounts ADD COLUMN totp_last_step INTEGER').catch(() => {})
       await sqlRaw('ALTER TABLE mail_accounts ADD COLUMN email_code_enabled INTEGER NOT NULL DEFAULT 0').catch(() => {})
       await sqlRaw('ALTER TABLE mail_accounts ADD COLUMN pin_hash TEXT').catch(() => {})
       await sqlRaw('ALTER TABLE mail_accounts ADD COLUMN pin_failed INTEGER NOT NULL DEFAULT 0').catch(() => {})
@@ -2497,20 +2498,15 @@ export async function savePin(email: string, hash: string | null): Promise<void>
     WHERE email = ${email.trim().toLowerCase()}`
 }
 
-export async function recordPinAttempt(email: string, ok: boolean, maxAttempts: number): Promise<{ failed: number; locked: boolean }> {
+/** Spends one PIN attempt before the PIN is checked, or returns null once the account is locked. A right PIN clears it with clearPinLock. */
+export async function reservePinAttempt(email: string, maxAttempts: number): Promise<{ failed: number; locked: boolean } | null> {
   await ensureMailSchema()
-  const sql = db()
-  const key = email.trim().toLowerCase()
-  if (ok) {
-    await sql`UPDATE mail_accounts SET pin_failed = 0 WHERE email = ${key}`
-    return { failed: 0, locked: false }
-  }
-  await sql`
+  const rows = await db()`
     UPDATE mail_accounts SET pin_failed = pin_failed + 1,
-      pin_locked = CASE WHEN pin_failed + 1 >= ${maxAttempts} THEN 1 ELSE pin_locked END
-    WHERE email = ${key}`
-  const state = await pinState(key)
-  return { failed: state.failed, locked: state.locked }
+      pin_locked = CASE WHEN pin_failed + 1 >= ${maxAttempts} THEN 1 ELSE 0 END
+    WHERE email = ${email.trim().toLowerCase()} AND pin_locked = 0 AND pin_failed < ${maxAttempts}
+    RETURNING pin_failed, pin_locked`
+  return rows[0] ? { failed: Number(rows[0].pin_failed), locked: Boolean(Number(rows[0].pin_locked)) } : null
 }
 
 export async function clearPinLock(email: string): Promise<void> {
@@ -2526,6 +2522,7 @@ export async function setRecoveryEmail(email: string, recovery: string | null): 
   await sql`
     UPDATE mail_accounts SET recovery_email = ${normalized}, recovery_verified = 0
     WHERE email = ${email.trim().toLowerCase()}`
+  await sql`DELETE FROM mail_reset_tokens WHERE email = ${email.trim().toLowerCase()} AND purpose = 'verify-recovery'`
 }
 
 /** Prove the address: only the one currently on the account, so a stale link cannot land. */
@@ -3013,12 +3010,22 @@ export async function setTotpPending(email: string, secret: string | null): Prom
 
 export async function activateTotp(email: string): Promise<void> {
   await ensureMailSchema()
-  await db()`UPDATE mail_accounts SET totp_secret = totp_pending, totp_pending = NULL WHERE email = ${email.toLowerCase()}`
+  await db()`UPDATE mail_accounts SET totp_secret = totp_pending, totp_pending = NULL, totp_last_step = NULL WHERE email = ${email.toLowerCase()}`
 }
 
 export async function disableTotp(email: string): Promise<void> {
   await ensureMailSchema()
-  await db()`UPDATE mail_accounts SET totp_secret = NULL, totp_pending = NULL WHERE email = ${email.toLowerCase()}`
+  await db()`UPDATE mail_accounts SET totp_secret = NULL, totp_pending = NULL, totp_last_step = NULL WHERE email = ${email.toLowerCase()}`
+}
+
+/** Spends an authenticator code: false when that code, or a newer one, already signed someone in. */
+export async function claimTotpStep(email: string, step: number): Promise<boolean> {
+  await ensureMailSchema()
+  const rows = await db()`
+    UPDATE mail_accounts SET totp_last_step = ${step}
+    WHERE email = ${email.toLowerCase()} AND (totp_last_step IS NULL OR totp_last_step < ${step})
+    RETURNING email`
+  return rows.length > 0
 }
 
 export async function setEmailCodes(email: string, enabled: boolean): Promise<void> {
@@ -3071,8 +3078,10 @@ export async function reserveChallengeAttempt(id: string, maxAttempts: number): 
   return rows.length > 0 ? Number(rows[0].attempts) : null
 }
 
-export async function deleteLoginChallenge(id: string): Promise<void> {
-  await db()`DELETE FROM mail_login_challenges WHERE id = ${id}`
+/** Whether this call is the one that spent the challenge, so two right codes sent together sign in once. */
+export async function deleteLoginChallenge(id: string): Promise<boolean> {
+  const rows = await db()`DELETE FROM mail_login_challenges WHERE id = ${id} RETURNING id`
+  return rows.length > 0
 }
 
 export type SigninRecord = {
