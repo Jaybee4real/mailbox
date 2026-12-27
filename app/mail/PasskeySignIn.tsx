@@ -27,16 +27,20 @@ const pausedBy = (response: Response, body: unknown) => {
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' }
 
-async function signInWithPasskey(useBrowserAutofill: boolean): Promise<string> {
+export async function askForPasskey(useBrowserAutofill = false) {
   const started = await fetch('/api/mail/login/passkey/options', { method: 'POST', headers: JSON_HEADERS, body: '{}' })
   const options = await started.json().catch(() => ({}))
   pausedBy(started, options)
   if (!options.ok) throw new Error(options.error || 'Passkeys are not available right now. Try again in a moment.')
-  const response = await startAuthentication({ optionsJSON: options.options, useBrowserAutofill })
+  return { challenge: options.challenge as string, response: await startAuthentication({ optionsJSON: options.options, useBrowserAutofill }) }
+}
+
+async function signInWithPasskey(useBrowserAutofill: boolean): Promise<string> {
+  const proof = await askForPasskey(useBrowserAutofill)
   const finished = await fetch('/api/mail/login/passkey', {
     method: 'POST',
     headers: JSON_HEADERS,
-    body: JSON.stringify({ challenge: options.challenge, response }),
+    body: JSON.stringify(proof),
   })
   const data = await finished.json().catch(() => ({}))
   pausedBy(finished, data)
@@ -46,7 +50,7 @@ async function signInWithPasskey(useBrowserAutofill: boolean): Promise<string> {
 
 const subscribeNever = () => () => {}
 
-const cancelled = (error: unknown) => error instanceof Error && (error.name === 'NotAllowedError' || error.name === 'AbortError')
+export const cancelled = (error: unknown) => error instanceof Error && (error.name === 'NotAllowedError' || error.name === 'AbortError')
 
 export default function PasskeySignIn({ onSignedIn, onError, onPaused, disabled }: Props) {
   const supported = useSyncExternalStore(subscribeNever, browserSupportsWebAuthn, () => false)

@@ -8,6 +8,7 @@ import { createResetToken, getAccount, recordSentMeta, setRecoveryEmail } from '
 import { sendMail } from '@/lib/mail-provider'
 import { renderActionEmail, withRequestText } from '@/lib/emails'
 import { publicOrigin } from '@/lib/public-url'
+import { identityMethods, refuseUnconfirmed, type IdentityProof } from '@/lib/password-check'
 import { clientKey, rateLimit } from '@/lib/rate-limit'
 import { notifyAccountChange, requestNotice, sendContext } from '@/lib/signin'
 import { VelaRateLimitError, rateLimitedResponse } from '@/lib/vela'
@@ -25,33 +26,13 @@ export async function GET(req: Request) {
     ok: true,
     recoveryEmail: account?.recoveryEmail ?? null,
     verified: Boolean(account?.recoveryVerified),
+    confirmWith: await identityMethods(identity.email),
   })
 }
 
-export async function POST(req: Request) {
-  const guard = await mailAuthGuard(req)
-  if (guard) return guard
-  const identity = await resolveAccount(req)
-  if (!identity.email) return NextResponse.json({ ok: false, error: 'Authentication required' }, { status: 403 })
+const fromInstalledApp = (req: Request) => Boolean(req.headers.get('authorization')?.startsWith('Bearer vm_'))
 
-  const limited = rateLimit(clientKey(req, `recovery:${identity.email}`), 6, 60 * 60 * 1000)
-  if (limited) return limited
-
-  let body: { recovery?: string | null }
-  try {
-    body = await req.json()
-  } catch {
-    return NextResponse.json({ ok: false, error: 'Invalid JSON' }, { status: 400 })
-  }
-
-  const recovery = (body.recovery ?? '').trim().toLowerCase()
-  const before = await getAccount(identity.email)
-  const previous = before?.recoveryVerified ? before.recoveryEmail : null
-  if (!recovery) {
-    await setRecoveryEmail(identity.email, null)
-    if (previous) await notifyAccountChange(req, identity.email, { kind: 'recovery', previous, next: null })
-    return NextResponse.json({ ok: true, recoveryEmail: null, verified: false })
-  }
+function addressProblem(recovery: string): NextResponse | null {
   if (!/^[^@\s]+@[^@\s.]+\.[^@\s]+$/.test(recovery)) {
     return NextResponse.json({ ok: false, error: 'That is not an email address we can send to.' }, { status: 400 })
   }
@@ -66,7 +47,45 @@ export async function POST(req: Request) {
       { status: 400 },
     )
   }
+  return null
+}
 
+export async function POST(req: Request) {
+  const guard = await mailAuthGuard(req)
+  if (guard) return guard
+  const identity = await resolveAccount(req)
+  if (!identity.email) return NextResponse.json({ ok: false, error: 'Authentication required' }, { status: 403 })
+
+  let body: { recovery?: string | null } & IdentityProof
+  try {
+    body = await req.json()
+  } catch {
+    return NextResponse.json({ ok: false, error: 'Invalid JSON' }, { status: 400 })
+  }
+
+  const recovery = (body.recovery ?? '').trim().toLowerCase()
+  const before = await getAccount(identity.email)
+  const previous = before?.recoveryVerified ? before.recoveryEmail : null
+  const problem = recovery ? addressProblem(recovery) : null
+  if (problem) return problem
+
+  const resending = Boolean(recovery) && recovery === before?.recoveryEmail && !before.recoveryVerified
+  const unasked = !body.password && !body.passkey
+  // App versions up to 1.3.0 have nowhere to type a password, so theirs still goes through and is counted here.
+  if (unasked && !resending && fromInstalledApp(req)) console.warn('[mail] recovery address changed from an app version that cannot confirm identity')
+  else if (!resending) {
+    const refused = await refuseUnconfirmed(identity.email, body)
+    if (refused) return refused
+  }
+
+  const limited = rateLimit(clientKey(req, `recovery:${identity.email}`), 6, 60 * 60 * 1000)
+  if (limited) return limited
+
+  if (!recovery) {
+    await setRecoveryEmail(identity.email, null)
+    if (previous) await notifyAccountChange(req, identity.email, { kind: 'recovery', previous, next: null })
+    return NextResponse.json({ ok: true, recoveryEmail: null, verified: false })
+  }
   await setRecoveryEmail(identity.email, recovery)
   if (previous && previous !== recovery) await notifyAccountChange(req, identity.email, { kind: 'recovery', previous, next: recovery })
 

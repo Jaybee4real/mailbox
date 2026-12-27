@@ -72,6 +72,7 @@ import HumanCheck from './HumanCheck'
 import PeopleList, { type Person } from './PeopleList'
 import { APP_VERSION, BUILD_LABEL, BUILD_NUMBER, BUILD_SHA, builtAt } from '@/lib/build-info'
 import PasskeySettings from './PasskeySettings'
+import IdentityCheck, { type IdentityMethods, type IdentityProof } from './IdentityCheck'
 import PasskeySignIn from './PasskeySignIn'
 import RequestPause, { PauseAnnouncer, useCountdown, usePause } from './RequestPause'
 import { formatWait, readPause, readThrottle } from './pause'
@@ -1736,6 +1737,7 @@ export default function DevMailPage() {
   const [recoveryMsg, setRecoveryMsg] = useState('')
   const [recoveryBad, setRecoveryBad] = useState(false)
   const [recoveryBusy, setRecoveryBusy] = useState(false)
+  const [recoveryConfirm, setRecoveryConfirm] = useState<IdentityMethods | null>(null)
   const [resetBusy, setResetBusy] = useState(false)
   const [humanKey, setHumanKey] = useState<string | null>(null)
   const [humanToken, setHumanToken] = useState('')
@@ -3513,7 +3515,7 @@ export default function DevMailPage() {
     if (isLoggedIn) loadRecovery()
   }, [isLoggedIn, loadRecovery])
 
-  const saveRecovery = useCallback(async () => {
+  const saveRecovery = useCallback(async (proof?: IdentityProof) => {
     setRecoveryBusy(true)
     setRecoveryMsg('')
     setRecoveryBad(false)
@@ -3521,16 +3523,21 @@ export default function DevMailPage() {
       const response = await fetch('/api/mail/recovery', {
         method: 'POST',
         headers: apiHeaders(),
-        body: JSON.stringify({ recovery: recoveryEmail.trim() }),
+        body: JSON.stringify({ recovery: recoveryEmail.trim(), ...proof }),
       })
       const data = await response.json()
-      if (data.ok) {
+      if ('recoveryEmail' in data) {
+        setRecoveryConfirm(null)
         setRecoverySaved({ address: data.recoveryEmail ?? null, verified: Boolean(data.verified) })
+      }
+      if (data.ok) {
         setRecoveryMsg(
           data.recoveryEmail
             ? `Confirm it from ${data.recoveryEmail} — the link is on its way and expires in 24 hours.`
             : 'Recovery address removed.',
         )
+      } else if (data.code === 'confirm_identity' && !proof) {
+        setRecoveryConfirm(data.confirmWith)
       } else {
         setRecoveryBad(true)
         setRecoveryMsg(data.error || 'Could not save that address')
@@ -11988,22 +11995,34 @@ export default function DevMailPage() {
               <span>Alternate email</span>
               <p className={styles.settingsProse}>
                 Where password resets and sign-in codes are sent. It has to be an address outside this workspace, and it
-                only counts once you confirm it. Without it, a locked account has to be reset by an administrator.
+                only counts once you confirm it. Without it, a locked account has to be reset by an administrator. Changing it
+                asks for your password or a passkey.
               </p>
               <div className={styles.pwWrap}>
                 <input
                   type="email"
                   autoComplete="email"
-                  className={recoveryBad ? styles.fieldBad : ''}
-                  aria-invalid={recoveryBad}
+                  className={recoveryBad && !recoveryConfirm ? styles.fieldBad : ''}
+                  aria-invalid={recoveryBad && !recoveryConfirm}
                   placeholder="you@somewhere-else.com"
                   value={recoveryEmail}
-                  onChange={event => { setRecoveryEmail(event.target.value); setRecoveryBad(false) }}
+                  onChange={event => { setRecoveryEmail(event.target.value); setRecoveryBad(false); setRecoveryConfirm(null) }}
                 />
-                <button type="button" className={styles.pwToggle} disabled={recoveryBusy} onClick={saveRecovery}>
+                <button type="button" className={styles.pwToggle} disabled={recoveryBusy || Boolean(recoveryConfirm)} onClick={() => void saveRecovery()}>
                   {recoveryBusy ? 'Sending…' : recoverySaved.address === recoveryEmail.trim().toLowerCase() && recoverySaved.address ? 'Resend' : 'Save'}
                 </button>
               </div>
+              {recoveryConfirm && (
+                <IdentityCheck
+                  purpose={recoveryEmail.trim() ? `to use ${recoveryEmail.trim()} for password resets` : 'to remove your alternate email'}
+                  methods={recoveryConfirm}
+                  confirmLabel={recoveryEmail.trim() ? 'Confirm and save' : 'Confirm and remove'}
+                  busy={recoveryBusy}
+                  onProof={proof => void saveRecovery(proof)}
+                  onError={message => { setRecoveryBad(true); setRecoveryMsg(message) }}
+                  onCancel={() => { setRecoveryConfirm(null); setRecoveryMsg(''); setRecoveryBad(false) }}
+                />
+              )}
               {recoverySaved.address && (
                 <p className={styles.settingsNote}>
                   {recoverySaved.verified
