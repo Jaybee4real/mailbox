@@ -3,7 +3,7 @@ import { signedInAs } from '@/lib/dev-auth'
 import { claimShare, getShare, getSharePasswordHash } from '@/lib/mailbox'
 import { verifyPassword } from '@/lib/password'
 import { objectExists } from '@/lib/r2'
-import { clientKey, rateLimit } from '@/lib/rate-limit'
+import { clientKey, rateLimit, refundRateLimit } from '@/lib/rate-limit'
 import { shareGate, viewKind } from '@/lib/share-policy'
 import { issueShareTicket } from '@/lib/share-ticket'
 
@@ -17,6 +17,8 @@ export const dynamic = 'force-dynamic'
  * ones by their error message.
  */
 const GONE = { ok: false as const, error: 'This link is no longer available.' }
+
+const WRONG_PASSWORDS_PER_SHARE = 60
 
 const opensOn = (iso: string) =>
   new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'UTC', timeZoneName: 'short' })
@@ -77,10 +79,14 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
   }
 
   if (share.hasPassword) {
+    const shareKey = `share-password:${id}`
+    const spent = rateLimit(shareKey, WRONG_PASSWORDS_PER_SHARE, 15 * 60 * 1000)
+    if (spent) return spent
     const hash = await getSharePasswordHash(id)
     if (!hash || !(await verifyPassword(String(body.password ?? ''), hash))) {
       return NextResponse.json({ ok: false, error: 'That password is not right.' }, { status: 403 })
     }
+    refundRateLimit(shareKey)
   }
 
   // Checked before the download is counted, so a missing object does not burn one of

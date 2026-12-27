@@ -7,7 +7,7 @@ import { attachSession, issueSession } from '@/lib/session'
 import { issueMobileSession } from '@/lib/mobile-session'
 import { requestContext, requesterContext, signInBody, withDeviceCookie } from '@/lib/signin'
 import { guardRequest, guardSuccess, rateLimitedResponse } from '@/lib/vela'
-import { chargeNative, clearNativeAddress, humanCheck, nativeClient, turnstileSiteKey } from '@/lib/turnstile'
+import { chargeNative, clearNativeAddress, refundNative, humanCheck, nativeClient, turnstileSiteKey } from '@/lib/turnstile'
 import { CHALLENGE_TTL_MS, maskEmail, newChallengeId } from '@/lib/two-factor'
 import { nativeAccountCeiling } from '@/lib/native-ceiling'
 
@@ -59,14 +59,18 @@ export async function POST(req: Request) {
     if (ceiling) return ceiling
   }
 
+  const spent = chargeNative(req, native)
+  if (spent) return spent
   const requester = requesterContext(req, seatKey)
   const paused = await guardRequest('sign_in_password', seatKey, requester)
-  if (paused) return withDeviceCookie(req, rateLimitedResponse(paused))
+  if (paused) {
+    refundNative(req, native)
+    return withDeviceCookie(req, rateLimitedResponse(paused))
+  }
 
   const result = await verifyMailAuth(email, password)
   const context = requestContext(req)
   if (!result.ok) {
-    chargeNative(req, native)
     if (seat) void recordSignin(seat.email, { ...context, method: 'password', outcome: 'wrong-password' }).catch(() => {})
     // Deliberately the same message whether the address exists or not, so the
     // response cannot be used to enumerate who has a mailbox here.
@@ -74,6 +78,7 @@ export async function POST(req: Request) {
   }
 
   clearRateLimit(key)
+  refundNative(req, native)
   clearNativeAddress(native)
   void guardSuccess('sign_in_password', seatKey, requester)
   const identity = result.email ?? email

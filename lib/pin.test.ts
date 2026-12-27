@@ -21,17 +21,16 @@ test('a PIN verifies only with the same digits and the same server secret', asyn
 })
 
 test('five wrong PINs lock the account until a sign-in clears it', async () => {
-  const { createAccount, pinState, savePin, recordPinAttempt, clearPinLock } = await import('./mailbox.ts')
+  const { createAccount, pinState, savePin, reservePinAttempt, clearPinLock } = await import('./mailbox.ts')
   const { hashPin } = await import('./pin.ts')
   await createAccount({ email: 'pin@example.com', role: 'member', address: 'pin@example.com' })
   await savePin('pin@example.com', hashPin('123456'))
   assert.deepEqual((await pinState('pin@example.com')).set, true)
   for (let attempt = 1; attempt <= 4; attempt++) {
-    const result = await recordPinAttempt('pin@example.com', false, 5)
-    assert.equal(result.locked, false)
-    assert.equal(result.failed, attempt)
+    assert.deepEqual(await reservePinAttempt('pin@example.com', 5), { failed: attempt, locked: false })
   }
-  assert.equal((await recordPinAttempt('pin@example.com', false, 5)).locked, true)
+  assert.deepEqual(await reservePinAttempt('pin@example.com', 5), { failed: 5, locked: true })
+  assert.equal(await reservePinAttempt('pin@example.com', 5), null, 'a locked account has no attempts left')
   await clearPinLock('pin@example.com')
   const cleared = await pinState('pin@example.com')
   assert.equal(cleared.locked, false)

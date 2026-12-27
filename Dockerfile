@@ -2,7 +2,7 @@
 # One image for every mailbox deployment. Nothing here names a tenant: branding, domains
 # and secrets all arrive as environment at run time, so the same image is safe to publish.
 
-FROM node:22.23.4-bookworm-slim AS build
+FROM node:22.24.0-bookworm-slim AS build
 WORKDIR /app
 COPY package.json yarn.lock ./
 RUN --mount=type=cache,target=/usr/local/share/.cache/yarn \
@@ -13,7 +13,7 @@ ARG BUILD_NUMBER=""
 ENV BUILD_SHA=$BUILD_SHA BUILD_NUMBER=$BUILD_NUMBER
 RUN yarn build
 
-FROM node:22.23.4-bookworm-slim
+FROM node:22.24.0-bookworm-slim
 # The platform's health check probes the app from inside the container.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends curl wget ca-certificates \

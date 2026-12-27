@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { base32Decode, base32Encode, describeDevice, hashEmailCode, maskEmail, newTotpSecret, otpauthUri, totpAt, verifyTotp } from './two-factor.ts'
+import { base32Decode, base32Encode, describeDevice, emailCodeMatches, hashEmailCode, maskEmail, newTotpSecret, otpauthUri, totpAt, verifyTotp } from './two-factor.ts'
 
 const rfcSecret = base32Encode(Buffer.from('12345678901234567890'))
 assert.equal(rfcSecret, 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ')
@@ -23,6 +23,9 @@ assert.ok(!verifyTotp(secret, '12345', now) && !verifyTotp('', '123456', now))
 
 assert.notEqual(hashEmailCode('a', '123456'), hashEmailCode('b', '123456'), 'codes are bound to their challenge')
 assert.equal(hashEmailCode('a', '123 456'), hashEmailCode('a', '123456'))
+assert.ok(emailCodeMatches('a', '123 456', hashEmailCode('a', '123456')))
+assert.ok(!emailCodeMatches('a', '123457', hashEmailCode('a', '123456')) && !emailCodeMatches('b', '123456', hashEmailCode('a', '123456')))
+assert.ok(!emailCodeMatches('a', '123456', null) && !emailCodeMatches('a', '', ''))
 assert.equal(maskEmail('someone@gmail.com'), 's••••••@gmail.com')
 assert.match(otpauthUri('info@example.com', 'Example Mail', secret), /^otpauth:\/\/totp\/Example%20Mail%3Ainfo%40example\.com\?secret=[A-Z2-7]{32}&issuer=Example%20Mail/)
 assert.equal(describeDevice('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36'), 'Chrome on macOS')

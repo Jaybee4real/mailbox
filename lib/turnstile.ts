@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { appCheckMode, appCheckVerdict } from './app-check'
 import { clientIp } from './client-context'
-import { clearRateLimit, clientKey, peekRateLimit, rateLimit } from './rate-limit'
+import { clearRateLimit, clientKey, peekRateLimit, rateLimit, refundRateLimit } from './rate-limit'
 
 export const turnstileSiteKey = (): string | null => process.env.TURNSTILE_SITE_KEY || null
 
@@ -27,6 +27,11 @@ export function chargeNative(req: Request, native: NativeBudget): NextResponse |
   let limited: NextResponse | null = null
   for (const [key, limit] of nativeKeys(req, native)) limited = rateLimit(key, limit, native.windowMs) ?? limited
   return limited
+}
+
+export function refundNative(req: Request, native: NativeBudget): void {
+  if (!process.env.TURNSTILE_SECRET_KEY || !nativeClient(req)) return
+  for (const [key] of nativeKeys(req, native)) refundRateLimit(key)
 }
 
 export function clearNativeAddress(native: NativeBudget): void {

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { NextResponse } from 'next/server'
-import { clientIp } from './client-context'
+import { addressBlock, clientIp } from './client-context'
 import { rateLimitedJson } from './vela'
 
 type Bucket = { count: number; resetAt: number }
@@ -11,8 +11,8 @@ type Bucket = { count: number; resetAt: number }
 const buckets = new Map<string, Bucket>()
 
 export function clientKey(req: Request, scope: string): string {
-  const address = clientIp(req) ?? 'unknown'
-  return `${scope}:${address}`
+  const address = clientIp(req)
+  return `${scope}:${address ? addressBlock(address) : 'unknown'}`
 }
 
 const boundedKey = (key: string) => (key.length > 200 ? createHash('sha256').update(key).digest('hex') : key)
@@ -50,6 +50,12 @@ export function rateLimit(rawKey: string, limit: number, windowMs: number): Next
 
   bucket.count += 1
   return bucket.count > limit ? throttled(bucket.resetAt, now) : null
+}
+
+/** Gives back one counted call, for a budget that is charged before the check it guards and only failures should spend. */
+export function refundRateLimit(key: string): void {
+  const bucket = buckets.get(boundedKey(key))
+  if (bucket && bucket.resetAt > Date.now() && bucket.count > 0) bucket.count -= 1
 }
 
 export function clearRateLimit(key: string): void {

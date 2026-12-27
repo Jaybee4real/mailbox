@@ -56,6 +56,17 @@ export function isCloudflareAddress(address: string): boolean {
   })
 }
 
+/** The caller as rate limits count it: one IPv6 subscriber holds a whole /64, so its addresses share a budget. */
+export function addressBlock(address: string): string {
+  const bare = address.replace(/^::ffff:(?=\d+\.)/i, '').split('%')[0]
+  const value = v6ToBigInt(bare)
+  if (value === null) return bare
+  if (value >> BigInt(32) === BigInt(0xffff)) {
+    return [24, 16, 8, 0].map(shift => Number((value >> BigInt(shift)) & BigInt(255))).join('.')
+  }
+  return `${(value >> BigInt(64)).toString(16)}/64`
+}
+
 export function clientIp(req: Request): string | null {
   const forwarded = (req.headers.get('x-forwarded-for') ?? '').split(',').map(part => part.trim()).filter(Boolean)
   const peer = req.headers.get('x-real-ip') || forwarded[forwarded.length - 1] || null

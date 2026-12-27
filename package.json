@@ -32,7 +32,7 @@
     "LICENSE"
   ],
   "engines": {
-    "node": "^22.23.4 || ^24.22.1 || >=26.12.1"
+    "node": "^22.23.4 || ^24.22.1 || >=26.15.1"
   },
   "scripts": {
     "dev": "next dev -p $(perch port 2>/dev/null || echo 4031)",

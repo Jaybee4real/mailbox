@@ -83,3 +83,23 @@ test('sendMail posts to Vela and reads throttled and rate-limited answers', asyn
   answer = new Response(JSON.stringify({ name: 'rate_limit_exceeded', message: 'Key quota reached' }), { status: 429 })
   await assert.rejects(sendMail(payload), /Key quota reached/, "a key's own quota is a send failure, not a requester block")
 })
+
+test('nothing typed into a message can start a new header line', () => {
+  const inject = '\r\nBcc: victim@example.org'
+  const body = velaSendBody({
+    from: `info@example.com${inject}`,
+    fromName: `Example${inject}`,
+    to: [`ada@example.org${inject}`],
+    cc: [`ops@example.org${inject}`],
+    bcc: [`log@example.org${inject}`],
+    replyTo: `reply@example.com${inject}`,
+    subject: `Hello${inject}\u2028there`,
+    text: 'Line one\r\nLine two',
+    headers: { 'In-Reply-To': `<abc@example.com>${inject}`, [`X-A${inject}`]: 'one' },
+    attachments: [{ filename: `report${inject}.pdf`, content: 'JVBERi0=', contentType: `application/pdf${inject}`, contentId: `<logo${inject}>` }],
+  })
+  const { text, ...singleLine } = body
+  assert.equal(text, 'Line one\r\nLine two', 'the message itself keeps its lines')
+  assert.doesNotMatch(JSON.stringify(singleLine), /\\r|\\n|\u2028/)
+  assert.equal(body.subject, 'Hello Bcc: victim@example.org there')
+})

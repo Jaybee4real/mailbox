@@ -1,10 +1,14 @@
+import { Agent } from 'node:https'
 import { BRAND } from './brand'
 import webpush from 'web-push'
 import { deletePushSubscription, listPushSubscriptions } from './mailbox'
 import { mobilePushRecipients, setMobilePush } from './mobile-session'
 import { sendFcm } from './fcm'
+import { isPublicHttpsUrl, publicLookup } from './public-address'
 
 export type PushPayload = { title: string; body: string; tag?: string; url?: string; subject?: string; preview?: string; senderEmail?: string; messageId?: string; replyTo?: string }
+
+const publicOnly = new Agent({ lookup: publicLookup })
 
 let configured = false
 function configure(): boolean {
@@ -22,12 +26,12 @@ function configure(): boolean {
 export async function sendPush(owner: string, payload: PushPayload): Promise<number> {
   const nativeCount = await sendNativePush(owner, payload).catch(() => 0)
   if (!configure()) return nativeCount
-  const subscriptions = await listPushSubscriptions(owner)
+  const subscriptions = (await listPushSubscriptions(owner)).filter(subscription => isPublicHttpsUrl(subscription.endpoint))
   let delivered = 0
   await Promise.all(
     subscriptions.map(async subscription => {
       try {
-        await webpush.sendNotification(subscription, JSON.stringify(payload), { TTL: 3600 })
+        await webpush.sendNotification(subscription, JSON.stringify(payload), { TTL: 3600, agent: publicOnly })
         delivered += 1
       } catch (err) {
         const status = (err as { statusCode?: number }).statusCode
