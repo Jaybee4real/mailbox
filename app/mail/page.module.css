@@ -5334,7 +5334,7 @@ button.threadPendingChip {
   inset: 0;
   top: var(--status-offset, 0px);
   background: rgba(5, 3, 9, .55);
-  /* Above .topRight, which floats at 500 and was landing squarely on the close button. */
+  /* Above .topRight, whose open theme menu would land on the close button. */
   z-index: 530;
   display: flex;
   align-items: center;
@@ -5808,10 +5808,15 @@ button.threadPendingChip {
   position: absolute;
   top: calc(14px + var(--acting-offset, 0px));
   right: 18px;
-  z-index: 500;
+  z-index: 425;
   display: flex;
   align-items: center;
   gap: 8px;
+}
+.topRight:has(.themeMenu) { z-index: 500; }
+@media (min-width: 721px) and (max-width: 1100px) {
+  .listHead { padding-right: 116px; }
+  .app:has(.topRight > :nth-child(3)) .listHead { padding-right: 164px; }
 }
 /* Relative, not absolute: .themeMenu anchors to this box, and .topRight now places it. */
 .themeSwitcher {

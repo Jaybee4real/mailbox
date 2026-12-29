@@ -13,6 +13,16 @@ export function quoteSender(raw: string): string {
   return name ? `${name} <${address}>` : address
 }
 
+const GOOGLE_REDIRECT = /https?:\/\/(?:www\.)?google\.com\/url\?[^\s<>"]+/gi
+
+/** Gmail's plain-text part writes every link as a Google redirect; this puts the real address back. */
+export const withoutGoogleRedirects = (text: string): string =>
+  text.replace(GOOGLE_REDIRECT, link => {
+    const { searchParams } = new URL(link)
+    const target = searchParams.get('q') ?? searchParams.get('url') ?? ''
+    return /^https?:\/\//i.test(target) ? target : link
+  })
+
 const valid = (date: Date) => !Number.isNaN(date.getTime())
 
 export function quoteDate(iso: string): string {

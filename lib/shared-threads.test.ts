@@ -87,6 +87,26 @@ test('snoozing moves the whole conversation and new mail wakes it', async () => 
   assert.equal((await everyPage('inbox', 100))[0].subject, 'Re: Subject m5')
 })
 
+test('a conversation held by two mailboxes changes in both when no owner is given, and in one when it is', async () => {
+  const [{ thread_id: threadId }] = await tursoQuery("SELECT thread_id FROM mail_inbox WHERE id = 'm8'")
+  await tursoQuery("UPDATE mail_inbox SET thread_id = ? WHERE id = 'm8~two'", [threadId])
+  await tursoQuery("UPDATE mail_threads SET thread_id = ? WHERE owner = ? AND subject = 'Subject m8'", [threadId, OWNERS[1]])
+  const listedBy = async (owner: string) => (await mailbox.listThreads(owner, 'inbox', 100)).rows.some(row => row.subject === 'Subject m8')
+  const unreadBefore = await Promise.all(OWNERS.map(async owner => (await mailbox.countFoldersCached(owner)).unread))
+
+  assert.deepEqual(await mailbox.setInboundFlagsForThread(OWNERS[0], String(threadId), { starred: true }), ['m8'])
+  assert.deepEqual((await mailbox.setInboundFlagsForThread(null, String(threadId), { read: true })).sort(), ['m8', 'm8~two'])
+  const unreadAfter = await Promise.all(OWNERS.map(async owner => (await mailbox.countFoldersCached(owner)).unread))
+  assert.deepEqual(unreadAfter, unreadBefore.map(count => count - 1))
+
+  assert.equal(await mailbox.setThreadSnooze(OWNERS[0], String(threadId), '2999-01-01T00:00:00.000Z'), 1)
+  assert.deepEqual(await Promise.all(OWNERS.map(listedBy)), [false, true])
+  assert.equal(await mailbox.setThreadSnooze(null, String(threadId), '2999-01-01T00:00:00.000Z'), 2)
+  assert.deepEqual(await Promise.all(OWNERS.map(listedBy)), [false, false])
+  assert.equal(await mailbox.setThreadSnooze(null, String(threadId), null), 2)
+  assert.deepEqual(await Promise.all(OWNERS.map(listedBy)), [true, true])
+})
+
 test('the drafts list carries the words and not the bodies; one draft carries everything', async () => {
   const full = { subject: 'Offer', to: ['a@client.com'], bodyHtml: '<p>Hello&nbsp;there</p>', markdown: '', htmlSource: '', quoteHtml: '<blockquote>long history</blockquote>', attachments: [{ filename: 'a.pdf' }] }
   await mailbox.upsertStash(OWNERS[0], 'draft', 'd1', full)

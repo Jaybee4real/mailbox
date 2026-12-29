@@ -79,7 +79,7 @@ import { formatWait, readPause, readThrottle } from './pause'
 import { readDeepLink, spacedCode, type DeepLink } from '@/lib/deep-links'
 import { startProductAnalytics } from '@/lib/monitoring.client'
 import { parseAddress, replyAllFor, replyFor } from './recipients'
-import { quoteDate, quoteSender, readerDate, senderLabel, senderName } from './mail-format'
+import { quoteDate, quoteSender, readerDate, senderLabel, senderName, withoutGoogleRedirects } from './mail-format'
 import { openSummary } from './open-tracking'
 import { namesShownIn, peopleTitle, personLabel, personShort, type NameDisplay } from './people'
 import PeopleNames from './PeopleNames'
@@ -106,6 +106,17 @@ const LS_PASSWORD_KEY = LS('password')
 const LS_PENDING_SIGNIN_KEY = LS('pending_signin')
 const LS_PENDING_ENROL_KEY = LS('pending_enrol')
 const PENDING_TTL_MS = 10 * 60 * 1000
+
+function forgetSavedInboxes(exceptFor?: string): void {
+  const prefix = `${LS_INBOX_CACHE_KEY}:`
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (!key.startsWith(prefix)) continue
+      const [owner] = key.slice(prefix.length).split('?')
+      if (owner.toLowerCase() !== exceptFor?.toLowerCase()) localStorage.removeItem(key)
+    }
+  } catch {}
+}
 
 function readPending<T>(key: string): T | null {
   try {
@@ -892,7 +903,7 @@ function htmlToSnippetText(html: string | null, text: string | null): string {
 }
 
 function htmlToQuoteText(html: string | null, text: string | null): string {
-  if (text?.trim()) return text.trim()
+  if (text?.trim()) return withoutGoogleRedirects(text.trim())
   if (!html) return ''
   return html
     .replace(/<style[\s\S]*?<\/style>/gi, ' ')
@@ -1720,6 +1731,19 @@ export default function DevMailPage() {
   const confirm = useConfirm()
   const promptFor = usePrompt()
   const [email, setEmail] = useState('')
+  const shownFor = useRef('')
+  // The page holds one person's mail, drafts and settings in dozens of places. Somebody else signing in starts it afresh.
+  const enterMailbox = useCallback((signedInEmail: string) => {
+    localStorage.setItem(LS_EMAIL_KEY, JSON.stringify(signedInEmail))
+    forgetSavedInboxes(signedInEmail)
+    if (shownFor.current && shownFor.current.toLowerCase() !== signedInEmail.toLowerCase()) {
+      window.location.reload()
+      return
+    }
+    shownFor.current = signedInEmail
+    setEmail(signedInEmail)
+    setIsLoggedIn(true)
+  }, [])
   const [password, setPassword] = useState('')
   const [isLoggedIn, setIsLoggedIn] = useState(false)
   const [checking, setChecking] = useState(true)
@@ -1940,6 +1964,7 @@ export default function DevMailPage() {
   const [threadOrder, setThreadOrder] = useState<'newest' | 'oldest'>('newest')
   const [threadOpening, setThreadOpening] = useState<string | null>(null)
   const [searchOpen, setSearchOpen] = useState(false)
+  const searchBoxRef = useRef<HTMLDivElement>(null)
   const [searchPick, setSearchPick] = useState(-1)
   const [threadExpanded, setThreadExpanded] = useState<Set<string>>(new Set())
   const [threadEverOpen, setThreadEverOpen] = useState<Set<string>>(new Set())
@@ -2264,6 +2289,7 @@ export default function DevMailPage() {
   }, [isLoggedIn, apiHeaders])
 
   const mailboxQuery = mailboxAll && mailbox !== 'all' ? `?mailbox=${encodeURIComponent(mailbox)}` : ''
+  const threadScope = mailboxAll ? mailbox : undefined
 
   useEffect(() => {
     if (!isLoggedIn) return
@@ -2449,6 +2475,7 @@ export default function DevMailPage() {
     // that assumption and let the session check correct it: waiting for the check first
     // held even the cached list behind a round trip, on every single visit.
     if (saved) {
+      shownFor.current = saved
       setIsLoggedIn(true)
       setChecking(false)
     }
@@ -2639,8 +2666,7 @@ export default function DevMailPage() {
           data = JSON.parse(raw)
         } catch {}
         if (data.ok) {
-          setIsLoggedIn(true)
-          localStorage.setItem(LS_EMAIL_KEY, JSON.stringify(candidateEmail))
+          enterMailbox(candidateEmail)
         } else if (data.twoFactor && data.challenge && data.methods?.length) {
           if (!silent) {
             setSecondCode('')
@@ -2681,7 +2707,7 @@ export default function DevMailPage() {
         setLoginBusy(false)
       }
     },
-    [humanToken, pauseSignin],
+    [humanToken, pauseSignin, enterMailbox],
   )
 
   useEffect(() => {
@@ -2751,11 +2777,10 @@ export default function DevMailPage() {
       if (paused) {
         pauseCode(paused)
       } else if (data?.ok) {
-        localStorage.setItem(LS_EMAIL_KEY, JSON.stringify(secondStep.email))
         setSecondStep(null)
         setSecondCode('')
         setPassword('')
-        setIsLoggedIn(true)
+        enterMailbox(secondStep.email)
       } else {
         secondStepFailed(data, 'That code is not right. Check it and try again.')
       }
@@ -2764,7 +2789,7 @@ export default function DevMailPage() {
     } finally {
       setLoginBusy(false)
     }
-  }, [secondStep, secondCode, secondStepFailed, pauseCode])
+  }, [secondStep, secondCode, secondStepFailed, pauseCode, enterMailbox])
 
   // Staying signed in is the session cookie's job now, so the check is "does the cookie
   // still work", not "replay the password we saved".
@@ -2775,10 +2800,11 @@ export default function DevMailPage() {
       .then(data => {
         if (!live) return
         if (data?.ok) {
-          setIsLoggedIn(true)
-          if (data.email) setEmail(data.email)
+          if (data.email) enterMailbox(data.email)
+          else setIsLoggedIn(true)
         } else {
           // The optimistic paint above assumed the session was alive; it was not.
+          forgetSavedInboxes()
           setIsLoggedIn(false)
         }
       })
@@ -2791,7 +2817,7 @@ export default function DevMailPage() {
     return () => {
       live = false
     }
-  }, [])
+  }, [enterMailbox])
 
   // Mail always goes out as the signed-in account, so browsing another mailbox never
   // changes who a reply comes from.
@@ -3284,6 +3310,7 @@ export default function DevMailPage() {
   const labelWrapRef = useRef<HTMLSpanElement>(null)
   useOutsideClose(snoozeMenuOpen, () => setSnoozeMenuOpen(false), [snoozeWrapRef])
   useOutsideClose(labelMenuOpen, () => setLabelMenuOpen(false), [labelWrapRef])
+  useOutsideClose(searchOpen, () => setSearchOpen(false), [searchBoxRef])
   const applySnoozeRef = useRef<(threadId: string | null, until: Date | null) => void>(() => {})
   const applySnooze = useCallback(
     (threadId: string | null, until: Date | null) => {
@@ -3297,12 +3324,12 @@ export default function DevMailPage() {
       fetch('/api/mail/inbox', {
         method: 'PATCH',
         headers: apiHeaders(),
-        body: JSON.stringify({ threadId, snoozedUntil: until ? until.toISOString() : null }),
+        body: JSON.stringify({ threadId, mailbox: threadScope, snoozedUntil: until ? until.toISOString() : null }),
       })
         .then(() => loadCounts(true))
         .catch(() => {})
     },
-    [apiHeaders, loadCounts, moveThread, threads, rememberUndo],
+    [apiHeaders, loadCounts, moveThread, threads, rememberUndo, threadScope],
   )
   useEffect(() => { applySnoozeRef.current = applySnooze }, [applySnooze])
 
@@ -5135,12 +5162,12 @@ export default function DevMailPage() {
       fetch('/api/mail/inbox', {
         method: 'PATCH',
         headers: apiHeaders(),
-        body: JSON.stringify({ threadId, ...flags }),
+        body: JSON.stringify({ threadId, mailbox: threadScope, ...flags }),
       })
         .then(() => loadCounts(true))
         .catch(() => {})
     },
-    [apiHeaders, setInboundFlag, threadIds, threadKeys, loadCounts, moveThread, rememberUndo],
+    [apiHeaders, setInboundFlag, threadIds, threadKeys, loadCounts, moveThread, rememberUndo, threadScope],
   )
   /**
    * The row carries the newest message's id, but the star belongs to the conversation —
@@ -5168,12 +5195,12 @@ export default function DevMailPage() {
       fetch('/api/mail/inbox', {
         method: 'PATCH',
         headers: apiHeaders(),
-        body: JSON.stringify({ threadId, starred }),
+        body: JSON.stringify({ threadId, mailbox: threadScope, starred }),
       })
         .then(() => loadCounts(true))
         .catch(() => {})
     },
-    [apiHeaders, setInboundFlag, threadIds, threadKeys, loadCounts, setThreads],
+    [apiHeaders, setInboundFlag, threadIds, threadKeys, loadCounts, setThreads, threadScope],
   )
 
   useEffect(() => { swipeCommitRef.current = commitRowFlags }, [commitRowFlags])
@@ -6868,7 +6895,8 @@ export default function DevMailPage() {
     if (source.html && source.html.trim()) {
       return dropForwardedRepeats(headOnly ? splitQuotedTail(source.html).head : source.html, repeats)
     }
-    const text = dropForwardedRepeatsText(headOnly ? splitQuotedText(source.text ?? '').head : source.text ?? '', repeats)
+    const plain = withoutGoogleRedirects(source.text ?? '')
+    const text = dropForwardedRepeatsText(headOnly ? splitQuotedText(plain).head : plain, repeats)
     return `<div style="white-space:pre-wrap;font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.65;color:#030712;">${escapeHtml(text)}</div>`
   }
 
@@ -7799,6 +7827,7 @@ export default function DevMailPage() {
     }
     localStorage.removeItem(LS_EMAIL_KEY)
     localStorage.removeItem(LS_PASSWORD_KEY)
+    forgetSavedInboxes()
     setEmail('')
     setPassword('')
     setIsLoggedIn(false)
@@ -8153,9 +8182,7 @@ export default function DevMailPage() {
           <PasskeySignIn
             disabled={loginBusy}
             onSignedIn={signedInEmail => {
-              setEmail(signedInEmail)
-              setIsLoggedIn(true)
-              localStorage.setItem(LS_EMAIL_KEY, JSON.stringify(signedInEmail))
+              enterMailbox(signedInEmail)
             }}
             onError={message => { setLoginError(message); setLoginDetail('') }}
             onPaused={paused => { setLoginError(''); pauseSignin(paused) }}
@@ -11044,7 +11071,7 @@ export default function DevMailPage() {
             {crossFolderLabel}
           </button>
         )}
-        <div className={styles.search}>
+        <div className={styles.search} ref={searchBoxRef}>
           {ICONS.search}
           <input
             value={search}

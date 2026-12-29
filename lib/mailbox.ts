@@ -2145,15 +2145,15 @@ export async function setInboundFlags(ids: string[], flags: InboundFlags): Promi
  * row whose mail sat below the loaded page quietly did nothing.
  */
 export async function setInboundFlagsForThread(
-  ownerRaw: string,
+  ownerRaw: string | null,
   threadId: string,
   flags: InboundFlags,
 ): Promise<string[]> {
   await ensureMailSchema()
   const sql = db()
-  const owner = ownerRaw.toLowerCase()
+  const owner = ownerRaw?.toLowerCase() ?? null
   const rows = await sql`
-    SELECT id FROM mail_inbox WHERE lower(owner) = ${owner} AND thread_id = ${threadId}`
+    SELECT id FROM mail_inbox WHERE thread_id = ${threadId} AND (${owner} IS NULL OR lower(owner) = ${owner})`
   const ids = rows.map(row => String(row.id))
   await setInboundFlags(ids, flags)
   return ids
@@ -2162,25 +2162,27 @@ export async function setInboundFlagsForThread(
 /**
  * Snooze or wake a conversation. Snooze is a property of the conversation rather than of
  * one message in it: the list shows a row per thread, and half a thread disappearing would
- * be a puzzle rather than a feature. `until` of null wakes it immediately.
+ * be a puzzle rather than a feature. `until` of null wakes it immediately, and an owner of
+ * null covers every mailbox holding the conversation.
  */
 export async function setThreadSnooze(
-  ownerRaw: string,
+  ownerRaw: string | null,
   threadId: string,
   until: string | null,
 ): Promise<number> {
   await ensureMailSchema()
   const sql = db()
-  const owner = ownerRaw.toLowerCase()
+  const owner = ownerRaw?.toLowerCase() ?? null
   const rows = await sql`
-    SELECT id FROM mail_inbox WHERE lower(owner) = ${owner} AND thread_id = ${threadId}`
+    SELECT lower(owner) AS owner FROM mail_inbox
+    WHERE thread_id = ${threadId} AND (${owner} IS NULL OR lower(owner) = ${owner})`
   await sql`
     UPDATE mail_inbox SET snoozed_until = ${until}
-    WHERE lower(owner) = ${owner} AND thread_id = ${threadId} AND snoozed_until IS NOT ${until}`
+    WHERE thread_id = ${threadId} AND (${owner} IS NULL OR lower(owner) = ${owner}) AND snoozed_until IS NOT ${until}`
   await sql`
     UPDATE mail_threads SET snoozed_until = ${until}
-    WHERE owner = ${owner} AND thread_id = ${threadId} AND snoozed_until IS NOT ${until}`
-  await invalidateCounts(owner)
+    WHERE thread_id = ${threadId} AND (${owner} IS NULL OR owner = ${owner}) AND snoozed_until IS NOT ${until}`
+  for (const holder of new Set(rows.map(row => (row.owner == null ? null : String(row.owner))))) await invalidateCounts(holder)
   return rows.length
 }
 

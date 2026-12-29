@@ -60,7 +60,7 @@ export async function GET(req: Request) {
 export async function PATCH(req: Request) {
   const guard = await mailAuthGuard(req)
   if (guard) return guard
-  let body: { id?: string; ids?: string[]; threadId?: string; labels?: string[]; owner?: string; snoozedUntil?: string | null; spam?: boolean; trust?: boolean } & InboundFlags
+  let body: { id?: string; ids?: string[]; threadId?: string; labels?: string[]; owner?: string; mailbox?: string; snoozedUntil?: string | null; spam?: boolean; trust?: boolean } & InboundFlags
   try {
     body = await req.json()
   } catch {
@@ -82,7 +82,7 @@ export async function PATCH(req: Request) {
     }
     const account = await resolveAccount(req)
     const moved = await setThreadSnooze(
-      account.address ?? ' no-address',
+      scopeFor(account, body.mailbox ?? account.address),
       body.threadId,
       until === null ? null : new Date(until).toISOString(),
     )
@@ -113,7 +113,7 @@ export async function PATCH(req: Request) {
   if (!Object.keys(flags).length) flags.read = true
   if (body.threadId) {
     const account = await resolveAccount(req)
-    const changed = await setInboundFlagsForThread(account.address ?? ' no-address', body.threadId, flags)
+    const changed = await setInboundFlagsForThread(scopeFor(account, body.mailbox ?? account.address), body.threadId, flags)
     return NextResponse.json({ ok: true, ids: changed })
   }
   if (body.trust === true) {
