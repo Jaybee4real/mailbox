@@ -43,13 +43,13 @@ export default function Ticker({ className, title, enabled = true, children }: {
     const inner = text.current
     if (!outer || !inner) return
     if (!enabled) {
-      delete outer.dataset.ticker
+      outer.dataset.ticker = 'off'
       outer.style.removeProperty('--ticker-shift')
       return
     }
     const measure = () => {
-      const shift = inner.scrollWidth - outer.clientWidth
-      if (shift > 4) {
+      const shift = inner.offsetWidth - outer.clientWidth
+      if (shift > 1) {
         outer.dataset.ticker = 'on'
         outer.style.setProperty('--ticker-shift', `${shift}px`)
         outer.style.setProperty('--ticker-duration', `${Math.min(18, Math.max(6, shift / 20))}s`)
