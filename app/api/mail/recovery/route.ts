@@ -30,6 +30,7 @@ export async function GET(req: Request) {
   })
 }
 
+const OUTDATED_APP_MESSAGE = 'Update the Vela Mail app to change your recovery email, or change it on your mailbox website.'
 const fromInstalledApp = (req: Request) => Boolean(req.headers.get('authorization')?.startsWith('Bearer vm_'))
 
 function addressProblem(recovery: string): NextResponse | null {
@@ -71,9 +72,12 @@ export async function POST(req: Request) {
 
   const resending = Boolean(recovery) && recovery === before?.recoveryEmail && !before.recoveryVerified
   const unasked = !body.password && !body.passkey
-  // App versions up to 1.3.0 have nowhere to type a password, so theirs still goes through and is counted here.
-  if (unasked && !resending && fromInstalledApp(req)) console.warn('[mail] recovery address changed from an app version that cannot confirm identity')
-  else if (!resending) {
+  // App versions up to 1.3.0 have nowhere to type a password, so they are told to update.
+  if (unasked && !resending && fromInstalledApp(req)) {
+    console.warn('[mail] recovery address change refused from an app version that cannot confirm identity')
+    return NextResponse.json({ ok: false, code: 'confirm_identity', error: OUTDATED_APP_MESSAGE, confirmWith: await identityMethods(identity.email) }, { status: 403 })
+  }
+  if (!resending) {
     const refused = await refuseUnconfirmed(identity.email, body)
     if (refused) return refused
   }

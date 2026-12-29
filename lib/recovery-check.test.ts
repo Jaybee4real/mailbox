@@ -111,9 +111,17 @@ test('wrong passwords here share the account limit, and the right one stays bloc
   assert.equal((await save(person.web, { recovery: 'mine@elsewhere.test', password: PASSWORD })).status, 429)
 })
 
-test('installed app versions that send no proof keep working, and a wrong password from a newer one is refused', async () => {
+test('an app session needs proof too, and a version that cannot ask is told to update', async () => {
   const person = await signedIn('phone@example.com')
-  assert.equal((await save(person.app, { recovery: 'mine@elsewhere.test', password: 'a guess' })).status, 403)
+  const outdated = await save(person.app, { recovery: 'thief@elsewhere.test' })
+  assert.equal(outdated.status, 403)
+  assert.match(outdated.data.error, /^Update the Vela Mail app/)
+  assert.equal((await save(person.app, { recovery: 'thief@elsewhere.test', password: 'a guess' })).status, 403)
+  assert.equal(await person.saved(), null)
+
+  assert.equal((await save(person.app, { recovery: 'mine@elsewhere.test', password: PASSWORD })).status, 200)
   assert.equal((await save(person.app, { recovery: 'mine@elsewhere.test' })).status, 200)
+  await person.confirm()
+  assert.equal((await save(person.app, { recovery: '' })).status, 403)
   assert.equal(await person.saved(), 'mine@elsewhere.test')
 })
