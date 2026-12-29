@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { BUILD_FULL_SHA, isNewerBuild } from '@/lib/build-info'
+import { NOTICE_EVENT, NOTICE_HEADER } from '@/lib/notice'
 import { useConfirm } from './ConfirmDialog'
 import styles from './page.module.css'
 
@@ -49,7 +50,9 @@ function observeRequests() {
     }, SLOW_MS)
     try {
       const response = await original(input, init)
-      emit(GATEWAY.has(response.status) ? 'gateway' : 'ok')
+      const notice = response.headers.get(NOTICE_HEADER)
+      if (notice) window.dispatchEvent(new CustomEvent(NOTICE_EVENT, { detail: notice }))
+      emit(GATEWAY.has(response.status) && !notice ? 'gateway' : 'ok')
       return response
     } catch (err) {
       if ((err as Error)?.name !== 'AbortError') emit('network')

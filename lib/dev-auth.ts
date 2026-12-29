@@ -6,6 +6,7 @@ import { hashPassword, verifyPassword, isLegacyHash } from '@/lib/password'
 import { passwordFingerprint, readSession } from '@/lib/session'
 import { readMobileSession } from '@/lib/mobile-session'
 import { isWatched, reportSecurityEvent } from '@/lib/security-events'
+import { maintenanceRefusal, noAccessRefusal } from '@/lib/switches'
 
 /**
  * The two original accounts. They may sign in with the email-derived default password
@@ -145,30 +146,32 @@ export async function currentFingerprint(email: string): Promise<string> {
  * A session cookie only counts while it still matches the account's current password hash,
  * so changing or resetting a password signs out every device that was already signed in.
  */
-async function sessionIdentity(req: Request): Promise<string | null> {
+async function sessionState(req: Request): Promise<{ email: string | null; removed: boolean }> {
+  const signedOut = { email: null, removed: false }
+  const removed = { email: null, removed: true }
   const bearer = req.headers.get('authorization')?.replace(/^Bearer\s+/i, '')
   if (bearer && isWatched(bearer)) {
     void reportSecurityEvent(req, { level: 2, kind: 'decoy-key', detail: `Retired API token presented to ${new URL(req.url).pathname}` })
-    return null
+    return signedOut
   }
   const session = req.headers.get('authorization')?.startsWith('Bearer vm_')
     ? await readMobileSession(req) : readSession(req)
-  if (!session || isWatched(session.email)) return null
+  if (!session || isWatched(session.email)) return signedOut
 
   const account = await getAccount(session.email)
-  if (!account && !isLegacyDefaultAccount(session.email)) return null
-  if (account && account.status !== 'active') return null
+  if (!account && !isLegacyDefaultAccount(session.email)) return removed
+  if (account && account.status !== 'active') return removed
 
   const stored = account?.hasPassword ? await getAccountPasswordHash(session.email) : undefined
-  if (session.fingerprint !== passwordFingerprint(stored)) return null
+  if (session.fingerprint !== passwordFingerprint(stored)) return signedOut
 
-  return session.email
+  return { email: session.email, removed: false }
 }
 
 // Only the sign-in route takes a password, and it is the one that counts attempts. Accepting
 // one on every request let anybody guess against any endpoint without ever being slowed down.
 export async function authenticate(req: Request): Promise<string | null> {
-  return sessionIdentity(req)
+  return (await sessionState(req)).email
 }
 
 /**
@@ -199,8 +202,12 @@ export async function signedInAs(req: Request, email: string | null): Promise<bo
 }
 
 /** Guard for mail routes: a valid session or mobile token. */
-export async function mailAuthGuard(req: Request): Promise<NextResponse | null> {
-  if (await authenticate(req)) return null
+export async function mailAuthGuard(req: Request, options: { duringMaintenance?: boolean } = {}): Promise<NextResponse | null> {
+  const refused = options.duringMaintenance ? null : await maintenanceRefusal()
+  if (refused) return refused
+  const { email, removed } = await sessionState(req)
+  if (email) return null
+  if (removed) return noAccessRefusal()
   return NextResponse.json({ ok: false, error: 'Authentication required' }, { status: 403 })
 }
 

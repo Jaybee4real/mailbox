@@ -8,7 +8,7 @@ export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
 export async function POST(req: Request) {
-  const guard = await mailAuthGuard(req)
+  const guard = await mailAuthGuard(req, { duringMaintenance: true })
   if (guard) return guard
   const account = await resolveAccount(req)
   if (!account.email) return NextResponse.json({ ok: false, error: 'Not signed in.' }, { status: 401 })

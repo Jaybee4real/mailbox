@@ -9,6 +9,7 @@ import { hashEmailCode, newEmailCode } from '@/lib/two-factor'
 import { describeRequest, visitorContext } from '@/lib/client-context'
 import { deepLink } from '@/lib/deep-links'
 import { NATIVE_CLIENT, nativeClient } from '@/lib/turnstile'
+import { maintenanceRefusal } from '@/lib/switches'
 import type { RequesterContext, RequestPurpose } from '@/lib/vela'
 
 export function requestContext(req: Request) {
@@ -70,6 +71,8 @@ type SignInBody = { body: Record<string, unknown> | null; refused: NextResponse 
 // A cross-site form can post text/plain with no preflight, and these routes hand a session to
 // whoever's credentials arrive, so without this a page signs its visitor into its own account.
 export async function signInBody(req: Request): Promise<SignInBody> {
+  const paused = await maintenanceRefusal()
+  if (paused) return { body: null, refused: paused }
   const site = req.headers.get('sec-fetch-site')
   if (site && site !== 'same-origin' && site !== 'none') {
     return { body: null, refused: NextResponse.json({ ok: false, error: 'Cross-site request refused.' }, { status: 403 }) }
