@@ -97,7 +97,7 @@ const ATTACH_LIMIT_BYTES = 20 * 1024 * 1024
 const STALL_AFTER_MS = 45_000
 
 import { CLIENT_BRAND, LS, clientSignatureMarkStyle } from '@/lib/brand.client'
-import { accentScale, hexToHsl } from '@/lib/accent-ramp'
+import { accentScale, BASE_TOKENS, hexToHsl, readableCustom, type ThemeCustom } from '@/lib/accent-ramp'
 
 const LS_EMAIL_KEY = LS('email')
 const LS_DOMAIN_KEY = LS('domain')
@@ -219,7 +219,6 @@ const THEME_FIELDS: Array<{ key: string; label: string; vars: string[] }> = [
   { key: 'border', label: 'Borders', vars: ['--nc-line-1', '--nc-line-2'] },
 ]
 
-type ThemeCustom = Record<string, string>
 
 // Full presets: a base for anything not overridden, an accent, and surface overrides.
 const THEME_PRESETS: Array<{ key: string; label: string; base: ThemeBase; accent: string; vars: ThemeCustom }> = [
@@ -232,21 +231,16 @@ const THEME_PRESETS: Array<{ key: string; label: string; base: ThemeBase; accent
   { key: 'sand', label: 'Sand', base: 'light', accent: '#A6600F', vars: { surface: '#FDFBF6', sidebar: '#F5EFE2', panel: '#FFFDF8', raised: '#EFE6D3', border: '#E2D6BE' } },
 ]
 
-// Each base's actual token values, mirroring the CSS. Used for the preview swatches and
-// so the surface pickers show the colour that is really in effect rather than black.
-const BASE_TOKENS: Record<ThemeBase, ThemeCustom> = {
-  light: { surface: '#ffffff', sidebar: '#f7f7fa', panel: '#ffffff', raised: '#f0f0f5', text: '#16121f', muted: '#45414f', faint: '#6e6a7c', border: '#e4e4ec' },
-  dim: { surface: '#1b1f27', sidebar: '#222732', panel: '#2a303c', raised: '#333a48', text: '#eef1f6', muted: '#c3cad6', faint: '#97a0af', border: '#39414f' },
-  dark: { surface: '#000000', sidebar: '#0a0a0a', panel: '#141414', raised: '#1f1f1f', text: '#f4f4f7', muted: '#c6c4d0', faint: '#928fa1', border: '#262626' },
-}
-
+// Used for the preview swatches and so the surface pickers show the colour that is really
+// in effect rather than black.
 const BASE_PREVIEW = BASE_TOKENS
 
 /** Accent scale + any per-surface overrides, as inline custom properties. */
 function themeVars(accent: string, base: ThemeBase, custom: ThemeCustom): React.CSSProperties {
   const vars: Record<string, string> = { ...accentScale(accent, base) }
+  const painted = readableCustom(base, custom)
   for (const field of THEME_FIELDS) {
-    const value = custom[field.key]
+    const value = painted[field.key]
     if (value && hexToHsl(value)) for (const cssVar of field.vars) vars[cssVar] = value
   }
   return vars as React.CSSProperties
@@ -2034,6 +2028,8 @@ export default function DevMailPage() {
   const [resolvedTheme, setResolvedTheme] = useState<ThemeBase>('light')
   const [accent, setAccent] = useState<string>(ACCENT_PRESETS[0].hex)
   const [themeCustom, setThemeCustom] = useState<ThemeCustom>({})
+  const paintedCustom = readableCustom(resolvedTheme, themeCustom)
+  const customHidden = paintedCustom !== themeCustom
   // Hovering a swatch previews that whole theme — base, accent and surfaces — across the
   // entire app until the pointer leaves, so what you see is what applying would give you.
   const [themePreview, setThemePreview] = useState<{ base: ThemeBase; accent: string; vars: ThemeCustom } | null>(null)
@@ -11789,7 +11785,7 @@ export default function DevMailPage() {
               <span>Customise surfaces</span>
               <div className={styles.tokenGrid}>
                 {THEME_FIELDS.map(field => {
-                  const active = themeCustom[field.key]
+                  const active = paintedCustom[field.key]
                   // Show the colour actually in effect — the override if set, otherwise the
                   // current base's own value — so the swatches reflect the applied preset.
                   const effective = active ?? BASE_TOKENS[resolvedTheme][field.key] ?? '#000000'
@@ -11816,6 +11812,11 @@ export default function DevMailPage() {
                   )
                 })}
               </div>
+              {customHidden && (
+                <p className={styles.settingsProse}>
+                  Your saved colours are off in this theme, because its text can&apos;t be read on them. They come back with a theme they suit.
+                </p>
+              )}
               {Object.keys(themeCustom).length > 0 && (
                 <button type="button" className={styles.themeReset} onClick={resetTheme}>
                   Reset customised surfaces
