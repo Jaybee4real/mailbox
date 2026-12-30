@@ -1,5 +1,5 @@
 import { BRAND } from '../brand.ts'
-import { hexToHsl } from '../accent-ramp.ts'
+import { contrast, hexToHsl } from '../accent-ramp.ts'
 import {
   bulletList, calloutPanel, codePanel, detailsPanel, emailLayout, emailText, escapeHtml, MONO, paragraph, withRequestText,
   type EmailBrand, type RequestNotice,
@@ -29,19 +29,6 @@ const hslToHex = (h: number, s: number, l: number): string => {
 const accentOnDark = (color: string): string => {
   const hsl = hexToHsl(toHex(color))
   return hsl ? hslToHex(hsl.h, Math.min(88, hsl.s), 74) : '#c4b5fd'
-}
-
-const luminance = (hex: string): number => {
-  const [red, green, blue] = [1, 3, 5].map(start => {
-    const value = parseInt(hex.slice(start, start + 2), 16) / 255
-    return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
-  })
-  return 0.2126 * red + 0.7152 * green + 0.0722 * blue
-}
-
-const contrast = (first: string, second: string): number => {
-  const [lighter, darker] = [luminance(first), luminance(second)].sort((one, two) => two - one)
-  return (lighter + 0.05) / (darker + 0.05)
 }
 
 const READABLE = 4.5

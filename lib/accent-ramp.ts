@@ -1,4 +1,14 @@
 export type ThemeBase = 'dark' | 'dim' | 'light'
+export type ThemeCustom = Record<string, string>
+
+// Each base's actual token values, mirroring the CSS.
+export const BASE_TOKENS: Record<ThemeBase, ThemeCustom> = {
+  light: { surface: '#ffffff', sidebar: '#f7f7fa', panel: '#ffffff', raised: '#f0f0f5', text: '#16121f', muted: '#45414f', faint: '#6e6a7c', border: '#e4e4ec' },
+  dim: { surface: '#1b1f27', sidebar: '#222732', panel: '#2a303c', raised: '#333a48', text: '#eef1f6', muted: '#c3cad6', faint: '#97a0af', border: '#39414f' },
+  dark: { surface: '#000000', sidebar: '#0a0a0a', panel: '#141414', raised: '#1f1f1f', text: '#f4f4f7', muted: '#c6c4d0', faint: '#928fa1', border: '#262626' },
+}
+
+const READABLE_CONTRAST = 3
 
 export const ACCENT_RAMP: Record<ThemeBase, Record<string, number>> = {
   dark: { 100: 92, 200: 84, 300: 73, 400: 62, 500: 52, 600: 44, 700: 37, 800: 25, 900: 16 },
@@ -51,4 +61,27 @@ export function accentRampCss(hex: string, base: ThemeBase = 'light'): string {
   return Object.entries(accentScale(hex, base))
     .map(([name, value]) => `${name}:${value}`)
     .join(';')
+}
+
+const luminance = (hex: string): number => {
+  const [red, green, blue] = [1, 3, 5].map(start => {
+    const value = parseInt(hex.slice(start, start + 2), 16) / 255
+    return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+  })
+  return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+}
+
+export const contrast = (first: string, second: string): number => {
+  const [lighter, darker] = [luminance(first), luminance(second)].sort((one, two) => two - one)
+  return (lighter + 0.05) / (darker + 0.05)
+}
+
+/** The saved colours, or none of them while the base's text cannot be read on them. They stay saved for a base they fit. */
+export function readableCustom(base: ThemeBase, custom: ThemeCustom): ThemeCustom {
+  const chosen = { ...BASE_TOKENS[base] }
+  for (const [key, value] of Object.entries(custom)) if (/^#[\da-f]{6}$/i.test(value)) chosen[key] = value
+  const readable = ['text', 'muted'].every(text =>
+    ['surface', 'sidebar', 'panel', 'raised'].every(area => contrast(chosen[text], chosen[area]) >= READABLE_CONTRAST),
+  )
+  return readable ? custom : {}
 }
